@@ -20,6 +20,8 @@ services:
       # Persistent storage paths
       - DUCKDB_PATH=/app/db/telemachus.duckdb
       - CHROMA_PERSIST_DIR=/app/db/chroma_db_gemini
+      # Cloudflare Persistent Tunnel Token (Optional)
+      - CLOUDFLARE_TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     volumes:
       # 1. Dataset Volume: persists all downloaded/unzipped Parquet files and .txt docs
       - dataset_data:/app/backend/dataset

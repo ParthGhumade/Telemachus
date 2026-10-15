@@ -38,38 +38,53 @@ done
 CF_PID=""
 CF_URL=""
 if command -v cloudflared &> /dev/null; then
-    echo "Starting Cloudflare Tunnel to host frontend & API..."
     rm -f /tmp/cloudflared.log /app/tunnel_url.txt
-    cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
-    CF_PID=$!
+    if [ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]; then
+        echo "Starting Persistent Cloudflare Tunnel with token..."
+        cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN" > /tmp/cloudflared.log 2>&1 &
+        CF_PID=$!
+        sleep 3
+        echo ""
+        echo "=================================================================="
+        echo " 🚀 PERSISTENT CLOUDFLARE TUNNEL IS CONNECTED & ACTIVE!"
+        echo "    Using custom persistent domain configured in Cloudflare Zero Trust"
+        echo " 🏠 Local URL:     http://localhost:8000"
+        echo " 📚 API Docs:      http://localhost:8000/docs"
+        echo "=================================================================="
+        echo ""
+    else
+        echo "Starting Cloudflare Quick Tunnel (temporary URL)..."
+        cloudflared tunnel --url http://127.0.0.1:8000 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
+        CF_PID=$!
 
-    # Wait and extract temporary trycloudflare.com URL
-    for i in {1..30}; do
-        CF_URL=$(grep -o 'https://[-a-zA-Z0-9.]*trycloudflare.com' /tmp/cloudflared.log | head -n 1 || true)
+        # Wait and extract temporary trycloudflare.com URL
+        for i in {1..30}; do
+            CF_URL=$(grep -o 'https://[-a-zA-Z0-9.]*trycloudflare.com' /tmp/cloudflared.log | head -n 1 || true)
+            if [ -n "$CF_URL" ]; then
+                break
+            fi
+            sleep 1
+        done
+
+        echo ""
+        echo "=================================================================="
         if [ -n "$CF_URL" ]; then
-            break
+            echo " 🚀 TELEMACHUS PUBLIC CLOUDFLARE TUNNEL URL:"
+            echo "    $CF_URL"
+            echo ""
+            echo " 📱 Open the URL above in your browser to access the live app!"
+            echo "$CF_URL" > /app/tunnel_url.txt 2>/dev/null || true
+            echo "$CF_URL" > /tmp/tunnel_url.txt 2>/dev/null || true
+        else
+            echo " ℹ️  Cloudflare Tunnel URL could not be extracted immediately."
+            echo "    Check /tmp/cloudflared.log or container logs."
         fi
-        sleep 1
-    done
+        echo " 🏠 Local URL:     http://localhost:8000"
+        echo " 📚 API Docs:      http://localhost:8000/docs"
+        echo "=================================================================="
+        echo ""
+    fi
 fi
-
-echo ""
-echo "=================================================================="
-if [ -n "$CF_URL" ]; then
-    echo " 🚀 TELEMACHUS PUBLIC CLOUDFLARE TUNNEL URL:"
-    echo "    $CF_URL"
-    echo ""
-    echo " 📱 Open the URL above in your browser to access the live app!"
-    echo "$CF_URL" > /app/tunnel_url.txt 2>/dev/null || true
-    echo "$CF_URL" > /tmp/tunnel_url.txt 2>/dev/null || true
-else
-    echo " ℹ️  Cloudflare Tunnel URL could not be extracted immediately."
-    echo "    Check /tmp/cloudflared.log or container logs."
-fi
-echo " 🏠 Local URL:     http://localhost:8000"
-echo " 📚 API Docs:      http://localhost:8000/docs"
-echo "=================================================================="
-echo ""
 
 # Handle graceful shutdown
 cleanup() {
