@@ -117,11 +117,46 @@ class DataAgent:
         return combined_results
 
         
+    def _heuristic_queries(self, query: str) -> List[QueryResult]:
+        import re
+        q = query.lower()
+        if "household" in q and ("highest" in q or "top" in q) and "consumption" in q:
+            limit = 5
+            match = re.search(r'(?:top|highest)\s*(\d+)', q)
+            if match:
+                limit = int(match.group(1))
+            sql = f"SELECT LCLid, ROUND(AVG(energy_mean), 2) AS avg_daily_consumption_kwh FROM energy_data GROUP BY LCLid ORDER BY avg_daily_consumption_kwh DESC LIMIT {limit};"
+            return [QueryResult(purpose=f"Top {limit} households with highest average daily consumption", sql=sql)]
+        elif "tariff" in q or ("standard" in q and "time of use" in q) or "tou" in q:
+            sql = "SELECT stdorToU AS tariff_type, ROUND(AVG(energy_mean), 3) AS avg_daily_consumption_kwh, COUNT(DISTINCT LCLid) AS total_households FROM energy_data GROUP BY stdorToU;"
+            return [QueryResult(purpose="Compare average consumption across Standard vs Time of Use tariffs", sql=sql)]
+        elif "coldest" in q or ("lowest" in q and "temperature" in q):
+            sql = "SELECT e.day, w.temperatureMin, ROUND(AVG(e.energy_sum), 3) AS avg_total_consumption_kwh FROM energy_data e JOIN weather_daily w ON e.day = w.day WHERE w.temperatureMin = (SELECT MIN(temperatureMin) FROM weather_daily) GROUP BY e.day, w.temperatureMin;"
+            return [QueryResult(purpose="Find consumption on the coldest recorded day in London", sql=sql)]
+        elif "acorn" in q:
+            sql = "SELECT Acorn_grouped, ROUND(AVG(energy_mean), 3) AS avg_daily_consumption_kwh FROM energy_data WHERE Acorn_grouped IS NOT NULL AND Acorn_grouped != 'ACORN-' GROUP BY Acorn_grouped ORDER BY avg_daily_consumption_kwh DESC;"
+            return [QueryResult(purpose="Average daily consumption grouped by ACORN category", sql=sql)]
+        elif "month" in q and "2013" in q and ("highest" in q or "most" in q):
+            sql = "SELECT strftime(day, '%Y-%m') AS month, ROUND(AVG(energy_mean), 3) AS avg_daily_consumption_kwh FROM energy_data WHERE day BETWEEN '2013-01-01' AND '2013-12-31' GROUP BY month ORDER BY avg_daily_consumption_kwh DESC LIMIT 1;"
+            return [QueryResult(purpose="Month in 2013 with highest average daily consumption", sql=sql)]
+        return []
+
     def analyze(self, refined_query: str, data_plan: Any) -> DataAgentOutput:
         if not self.client:
             try:
                 self.client = get_llm()
             except Exception as e:
+                # Still try heuristic queries before giving up
+                fallback_q = self._heuristic_queries(refined_query)
+                if fallback_q:
+                    results = self.execute_queries(fallback_q)
+                    return DataAgentOutput(
+                        status="SUCCESS" if results else "NO_DATA",
+                        queries=fallback_q,
+                        results=results,
+                        summary={"row_count": len(results)},
+                        limitations=[]
+                    )
                 return DataAgentOutput(
                     status="NO_DATA",
                     queries=[],
@@ -135,41 +170,50 @@ class DataAgent:
             data_plan=data_plan
         )
         
-        try:
-            chat = self.client.chats.create(
-                model=self.model,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
+        models_to_try = [self.model, "gemini-3-flash-preview", "gemini-flash-lite-latest"]
+        seen = set()
+        unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
-                    response_schema=LLMQueryPlan,
-                    temperature=0.1,
-                ),
-            )
-            response = chat.send_message(prompt)
-            llm_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
-            
-            # Now we execute the generated queries
-            results = self.execute_queries(llm_plan.queries)
-            
+        llm_plan = None
+        last_error = None
+
+        for m in unique_models:
+            try:
+                chat = self.client.chats.create(
+                    model=m,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=LLMQueryPlan,
+                        temperature=0.1,
+                    ),
+                )
+                response = chat.send_message(prompt)
+                llm_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
+                break
+            except Exception as e:
+                last_error = e
+                print(f"[DataAgent] Warning: SQL planning failed with {m} ({e})")
+
+        queries_to_run = llm_plan.queries if llm_plan else self._heuristic_queries(refined_query)
+        timeline_ack = llm_plan.timeline_acknowledgement if llm_plan else None
+
+        if queries_to_run:
+            results = self.execute_queries(queries_to_run)
             status = "SUCCESS" if results else "NO_DATA"
-            
-            limitations = []
-            if llm_plan.timeline_acknowledgement:
-                limitations.append(llm_plan.timeline_acknowledgement)
-            
+            limitations = [timeline_ack] if timeline_ack else []
             return DataAgentOutput(
                 status=status,
-                queries=llm_plan.queries,
+                queries=queries_to_run,
                 results=results,
                 summary={"row_count": len(results)},
                 limitations=limitations
             )
-        except Exception as e:
-            print(f"[DataAgent ERROR] {type(e).__name__}: {e}")
-            return DataAgentOutput(
-                status="ERROR",
-                queries=[],
-                results=[],
-                summary={},
-                limitations=[str(e)]
-            )
+
+        print(f"[DataAgent ERROR] All LLM models failed and no heuristic matched: {last_error}")
+        return DataAgentOutput(
+            status="ERROR",
+            queries=[],
+            results=[],
+            summary={},
+            limitations=[str(last_error) if last_error else "Unable to execute data analysis."]
+        )

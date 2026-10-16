@@ -133,20 +133,27 @@ class RefinerAgent:
         if not self.client:
             return self._heuristic_refine(query)
 
-        try:
-            prompt = REFINER_PROMPT.format(query=query)
-            chat = self.client.chats.create(
-                model=self.model,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=RefinerOutput,
-                    temperature=0.1,
-                ),
-            )
-            response = chat.send_message(prompt)
-            return RefinerOutput.model_validate_json(clean_json_response(response.text))
-        except Exception as e:
-            print(f"[RefinerAgent] Warning during LLM refinement ({e}). Using direct intent routing.")
-            return self._heuristic_refine(query)
+        models_to_try = [self.model, "gemini-3-flash-preview", "gemini-flash-lite-latest"]
+        seen = set()
+        unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
+
+        prompt = REFINER_PROMPT.format(query=query)
+        for m in unique_models:
+            try:
+                chat = self.client.chats.create(
+                    model=m,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=RefinerOutput,
+                        temperature=0.1,
+                    ),
+                )
+                response = chat.send_message(prompt)
+                return RefinerOutput.model_validate_json(clean_json_response(response.text))
+            except Exception as e:
+                print(f"[RefinerAgent] Warning: LLM refinement failed with {m} ({e})")
+
+        print("[RefinerAgent] Falling back to direct intent routing heuristic.")
+        return self._heuristic_refine(query)
 
 

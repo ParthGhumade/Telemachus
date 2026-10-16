@@ -65,26 +65,46 @@ class ResponseAgent:
                    data_results: Dict[str, Any],
                    limitations: List[str]) -> str:
                        
+        models_to_try = [self.model, "gemini-3-flash-preview", "gemini-flash-lite-latest"]
+        # Remove duplicates while preserving order
+        seen = set()
+        unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
+
         if self.client:
-            try:
-                prompt = RESPONSE_AGENT_PROMPT.format(
-                    original_query=original_query,
-                    refined_query=refined_query,
-                    assumptions=assumptions,
-                    doc_evidence=doc_evidence,
-                    data_results=data_results,
-                    limitations=limitations
-                )
-                chat = self.client.chats.create(
-                    model=self.model,
-                    config=types.GenerateContentConfig(
-                        temperature=0.1,
-                    ),
-                )
-                response = chat.send_message(prompt)
-                return response.text
-            except Exception as e:
-                print(f"[ResponseAgent] Warning during LLM generation ({e}). Falling back to grounded excerpt synthesis.")
+            prompt = RESPONSE_AGENT_PROMPT.format(
+                original_query=original_query,
+                refined_query=refined_query,
+                assumptions=assumptions,
+                doc_evidence=doc_evidence,
+                data_results=data_results,
+                limitations=limitations
+            )
+            for m in unique_models:
+                try:
+                    chat = self.client.chats.create(
+                        model=m,
+                        config=types.GenerateContentConfig(
+                            temperature=0.1,
+                        ),
+                    )
+                    response = chat.send_message(prompt)
+                    return response.text
+                except Exception as e:
+                    print(f"[ResponseAgent] Warning during LLM generation with {m}: {e}")
+
+        # Grounded fallback synthesis directly from analytical dataset results
+        results = data_results.get("results", []) if data_results else []
+        if results:
+            response_parts = [
+                "### Analytical Data Results\n",
+                "Based on the smart meter dataset records for your query:\n"
+            ]
+            headers = list(results[0].keys())
+            response_parts.append("| " + " | ".join(headers) + " |")
+            response_parts.append("| " + " | ".join(["---"] * len(headers)) + " |")
+            for row in results[:15]:
+                response_parts.append("| " + " | ".join(str(row.get(h, '')) for h in headers) + " |")
+            return "\n".join(response_parts)
 
         # Grounded fallback synthesis directly from retrieved RAG evidence
         sources = doc_evidence.get("sources", [])
@@ -103,5 +123,8 @@ class ResponseAgent:
                 response_parts.append("\n*(Tip: Add `gemini_api_key` to `.env` to enable full conversational LLM synthesis)*")
             return "\n".join(response_parts)
             
+        if limitations:
+            return f"I could not retrieve records for your query due to technical limitations: {'; '.join(limitations)}"
         return "I could not find relevant documentation or dataset records answering your query."
+
 
