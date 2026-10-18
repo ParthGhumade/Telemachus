@@ -1,24 +1,41 @@
+"""
+Data Agent for Telemachus Energy Intelligence System.
+Translates structured analytical query plans into deterministic, verified DuckDB SQL queries.
+Includes accurate schema context, few-shot examples, and a self-correcting repair loop.
+"""
+
 import json
 import sys
-from typing import List, Dict, Any, Optional
+import re
+from typing import List, Dict, Any, Optional, Tuple
 from pydantic import BaseModel, Field
 from pathlib import Path
 
 # Add backend to path so we can import modules
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm
-from config import DATA_LLM_MODEL, LLM_MODEL
+from config import DATA_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
 from database import get_connection
 from google.genai import types
 from agents.utils import clean_json_response
+from agents.schema_context import build_schema_block
+
 
 class QueryResult(BaseModel):
-    purpose: str
-    sql: str
+    purpose: str = Field(description="Brief explanation of what this SQL query computes.")
+    sql: str = Field(description="Executable read-only DuckDB SQL query.")
+
 
 class LLMQueryPlan(BaseModel):
-    queries: List[QueryResult]
-    timeline_acknowledgement: Optional[str] = Field(default=None, description="If the requested date is outside the available dataset timeline (2011-2014) or refers to the future/past, provide a brief acknowledgement here. Otherwise, leave null.")
+    queries: List[QueryResult] = Field(
+        default=[],
+        description="List of DuckDB SQL queries to execute."
+    )
+    timeline_acknowledgement: Optional[str] = Field(
+        default=None,
+        description="If requested dates fall outside the available dataset timeline (2011-2014) or refer to the future, provide a brief caveat. Otherwise, leave null."
+    )
+
 
 class DataAgentOutput(BaseModel):
     status: str = Field(description="SUCCESS, NO_DATA, or ERROR")
@@ -26,59 +43,30 @@ class DataAgentOutput(BaseModel):
     results: List[Dict[str, Any]] = []
     summary: Dict[str, Any] = {}
     limitations: List[str] = []
+    errors: List[str] = []
+    models_used: List[str] = []
 
-DATA_AGENT_PROMPT = """You are the Data Agent for an Energy Intelligence system.
+
+DATA_AGENT_SYSTEM_PROMPT = """You are the Data Agent for the Telemachus Energy Intelligence system.
 
 Your job is to translate a refined query plan into deterministic analytical operations over the structured energy dataset using DuckDB.
 
-You do NOT directly answer the user.
-You do NOT invent numerical results.
-You do NOT perform semantic document retrieval.
-You do NOT modify the user's intent.
+You do NOT directly converse with or answer the user.
+You do NOT invent numerical values or estimate answers.
+You do NOT execute updates, deletions, or schema alterations.
 
-Your responsibilities:
-1. Read the Refiner Agent's structured query plan.
-2. Determine which structured datasets are required.
-3. Construct appropriate DuckDB queries.
-4. Return the exact queries to execute.
+{schema}
 
-DATA SOURCES:
-A unified view called `energy_data` exists combining daily, hhblock, and halfhourly parquet files.
-
-ACTUAL SCHEMA (key columns):
-- LCLid (VARCHAR) — household identifier
-- day (VARCHAR) — date stored as string, e.g. '2013-01-05'. MUST cast to DATE for comparisons: CAST(day AS DATE)
-- energy_median (DOUBLE)
-- energy_mean (DOUBLE)
-- energy_max (DOUBLE)
-- energy_min (DOUBLE)
-- energy_sum (DOUBLE)
-- energy_std (DOUBLE)
-- energy_count (BIGINT)
-- stdorToU (VARCHAR) — tariff type (Std or ToU)
-- Acorn (VARCHAR) — ACORN classification
-- Acorn_grouped (VARCHAR) — grouped ACORN classification
-- hh_0 through hh_47 (DOUBLE) — 48 half-hourly energy readings per day
-- temperatureMax, temperatureMin, temperatureHigh, temperatureLow (DOUBLE) — weather
-- windSpeed, humidity, cloudCover, pressure, uvIndex (DOUBLE) — weather
-- summary (VARCHAR) — weather summary
-
-CRITICAL RULES:
-1. The `day` column is VARCHAR. Always use CAST(day AS DATE) for date comparisons and ordering.
-2. Numerical calculations must be performed by DuckDB, not by the LLM.
-3. Do not estimate values when exact data is available.
-4. Use appropriate aggregation functions.
-5. When calculating statistical thresholds, perform the calculation in DuckDB.
-6. Provide SQL queries compatible with DuckDB syntax.
-7. Use double quotes for column names with special characters, e.g. "energy(kWh/hh)".
-8. DATA TIMELINE: The dataset covers the period 2011-2014. If the user's query asks for future data or data outside this period, populate the `timeline_acknowledgement` field acknowledging this limitation (e.g., "The dataset only covers 2011-2014, so I cannot provide data for requested dates outside this range. However, here is the relevant historical data...").
-
-Construct SQL based on the structured query plan:
-Refined Query: {refined_query}
-Data Plan: {data_plan}
-
-Provide your response with the required queries. The actual execution will be performed by the system.
+STRICT SQL CONVENTIONS:
+1. Always generate read-only DuckDB SQL statements (SELECT, WITH).
+2. Cast date strings in `energy_data`: `CAST(day AS DATE)`.
+3. For daily energy consumption, use `energy_sum` with `WHERE energy_count = 48` for full days.
+4. For rankings or top/bottom requests, always add `LIMIT` (maximum 50 rows).
+5. Always round aggregated float results with `ROUND(..., 3)`.
+6. Provide clear, unit-descriptive column aliases (e.g. `avg_daily_kwh`, `total_consumption_kwh`, `min_temp_celsius`).
+7. Quote column names containing spaces: `"Bank holidays"`.
 """
+
 
 class DataAgent:
     def __init__(self, model: str = DATA_LLM_MODEL):
@@ -88,12 +76,17 @@ class DataAgent:
             self.client = None
             print(f"[DataAgent] Note: LLM client not configured ({e}). Running in resilient fallback mode.")
         self.model = model
+        self.system_prompt = DATA_AGENT_SYSTEM_PROMPT.format(schema=build_schema_block())
 
-        
-    def execute_queries(self, queries: List[QueryResult]) -> List[Dict[str, Any]]:
+    def execute_queries(self, queries: List[QueryResult]) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """
+        Executes a list of queries against DuckDB.
+        Returns a tuple of (combined_records, error_messages).
+        """
         conn = get_connection(read_only=True)
         combined_results = []
-        
+        errors = []
+
         for q in queries:
             try:
                 # Execute SQL with DuckDB (bounded to 100 rows per query for safety)
@@ -107,38 +100,137 @@ class DataAgent:
                     for k, v in r.items():
                         if hasattr(v, 'isoformat'):
                             r[k] = v.isoformat()
-                        elif str(v) == 'nan':
+                        elif str(v) == 'nan' or (isinstance(v, float) and v != v):
                             r[k] = None
                 combined_results.extend(records)
             except Exception as e:
-                print(f"SQL Execution Error on query '{q.purpose}': {e}")
-                
-        conn.close()
-        return combined_results
+                err_msg = f"SQL error on query '{q.purpose}': {e}"
+                print(f"[DataAgent] {err_msg} | SQL: {q.sql}")
+                errors.append(err_msg)
 
-        
+        conn.close()
+        return combined_results, errors
+
+    def _repair_queries(self, failed_queries: List[QueryResult], error_messages: List[str]) -> Optional[LLMQueryPlan]:
+        """
+        Self-correction repair loop:
+        Sends the failing SQL and DuckDB's exact error message to FAST_LLM_MODEL (flash-lite)
+        to fix syntax or column errors without burning 3.8-flash quota.
+        """
+        if not self.client:
+            return None
+
+        print("[DataAgent] Initiating SQL repair on flash-lite...")
+        repair_prompt = f"""The following SQL query produced DuckDB execution errors:
+
+ERRORS:
+{chr(10).join(error_messages)}
+
+ORIGINAL QUERIES:
+{json.dumps([q.dict() for q in failed_queries], indent=2)}
+
+Please fix the SQL queries to be fully compliant with the DuckDB schema and rules provided.
+Ensure all referenced tables, columns, and joins are valid."""
+
+        try:
+            chat = self.client.chats.create(
+                model=FAST_LLM_MODEL,
+                config=types.GenerateContentConfig(
+                    system_instruction=self.system_prompt,
+                    response_mime_type="application/json",
+                    response_schema=LLMQueryPlan,
+                    temperature=0.0,
+                ),
+            )
+            response = chat.send_message(repair_prompt)
+            repaired_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
+            print(f"[DataAgent] Successfully generated repaired SQL plan ({len(repaired_plan.queries)} queries).")
+            return repaired_plan
+        except Exception as e:
+            print(f"[DataAgent] SQL repair loop failed: {e}")
+            return None
+
     def _heuristic_queries(self, query: str) -> List[QueryResult]:
-        import re
         q = query.lower()
-        if "household" in q and ("highest" in q or "top" in q) and "consumption" in q:
+
+        # 1. Top N households by daily consumption
+        if "household" in q and ("highest" in q or "top" in q) and ("consumption" in q or "energy" in q):
             limit = 5
             match = re.search(r'(?:top|highest)\s*(\d+)', q)
             if match:
                 limit = int(match.group(1))
-            sql = f"SELECT LCLid, ROUND(AVG(energy_mean), 2) AS avg_daily_consumption_kwh FROM energy_data GROUP BY LCLid ORDER BY avg_daily_consumption_kwh DESC LIMIT {limit};"
+            sql = f"""SELECT LCLid AS household_id, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh
+FROM energy_data
+WHERE energy_count = 48
+GROUP BY LCLid
+ORDER BY avg_daily_kwh DESC
+LIMIT {limit};"""
             return [QueryResult(purpose=f"Top {limit} households with highest average daily consumption", sql=sql)]
+
+        # 2. Tariff comparison (Standard vs ToU)
         elif "tariff" in q or ("standard" in q and "time of use" in q) or "tou" in q:
-            sql = "SELECT stdorToU AS tariff_type, ROUND(AVG(energy_mean), 3) AS avg_daily_consumption_kwh, COUNT(DISTINCT LCLid) AS total_households FROM energy_data GROUP BY stdorToU;"
-            return [QueryResult(purpose="Compare average consumption across Standard vs Time of Use tariffs", sql=sql)]
+            sql = """SELECT stdorToU AS tariff_type, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh, COUNT(DISTINCT LCLid) AS total_households
+FROM energy_data
+WHERE energy_count = 48
+GROUP BY stdorToU;"""
+            return [QueryResult(purpose="Compare average daily consumption across Standard vs Time of Use tariffs", sql=sql)]
+
+        # 3. Peak time / half-hour slot of the day
+        elif "peak" in q and ("hour" in q or "time" in q or "slot" in q):
+            sql = """SELECT slot, ROUND(AVG(kwh), 4) AS avg_slot_kwh
+FROM (
+    UNPIVOT (SELECT * FROM hhblock_energy LIMIT 100000)
+    ON COLUMNS('^hh_')
+    INTO NAME slot VALUE kwh
+)
+GROUP BY slot
+ORDER BY avg_slot_kwh DESC
+LIMIT 5;"""
+            return [QueryResult(purpose="Identify peak half-hour consumption slots across households", sql=sql)]
+
+        # 4. Coldest day in London
         elif "coldest" in q or ("lowest" in q and "temperature" in q):
-            sql = "SELECT e.day, w.temperatureMin, ROUND(AVG(e.energy_sum), 3) AS avg_total_consumption_kwh FROM energy_data e JOIN weather_daily w ON e.day = w.day WHERE w.temperatureMin = (SELECT MIN(temperatureMin) FROM weather_daily) GROUP BY e.day, w.temperatureMin;"
+            sql = """SELECT e.day, w.temperatureMin AS min_temp_celsius, ROUND(AVG(e.energy_sum), 3) AS avg_daily_kwh
+FROM energy_data e
+JOIN weather_daily w ON CAST(e.day AS DATE) = CAST(w.time AS DATE)
+WHERE w.temperatureMin = (SELECT MIN(temperatureMin) FROM weather_daily)
+  AND e.energy_count = 48
+GROUP BY e.day, w.temperatureMin;"""
             return [QueryResult(purpose="Find consumption on the coldest recorded day in London", sql=sql)]
+
+        # 5. ACORN demographic categories
         elif "acorn" in q:
-            sql = "SELECT Acorn_grouped, ROUND(AVG(energy_mean), 3) AS avg_daily_consumption_kwh FROM energy_data WHERE Acorn_grouped IS NOT NULL AND Acorn_grouped != 'ACORN-' GROUP BY Acorn_grouped ORDER BY avg_daily_consumption_kwh DESC;"
+            sql = """SELECT Acorn_grouped, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh, COUNT(DISTINCT LCLid) AS households_count
+FROM energy_data
+WHERE Acorn_grouped IS NOT NULL AND Acorn_grouped NOT IN ('ACORN-', 'ACORN-U')
+  AND energy_count = 48
+GROUP BY Acorn_grouped
+ORDER BY avg_daily_kwh DESC;"""
             return [QueryResult(purpose="Average daily consumption grouped by ACORN category", sql=sql)]
+
+        # 6. Specific month in 2013
         elif "month" in q and "2013" in q and ("highest" in q or "most" in q):
-            sql = "SELECT strftime(day, '%Y-%m') AS month, ROUND(AVG(energy_mean), 3) AS avg_daily_consumption_kwh FROM energy_data WHERE day BETWEEN '2013-01-01' AND '2013-12-31' GROUP BY month ORDER BY avg_daily_consumption_kwh DESC LIMIT 1;"
+            sql = """SELECT strftime(CAST(day AS DATE), '%Y-%m') AS month, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh
+FROM energy_data
+WHERE CAST(day AS DATE) BETWEEN '2013-01-01' AND '2013-12-31'
+  AND energy_count = 48
+GROUP BY month
+ORDER BY avg_daily_kwh DESC
+LIMIT 1;"""
             return [QueryResult(purpose="Month in 2013 with highest average daily consumption", sql=sql)]
+
+        # 7. Bank holidays
+        elif "bank holiday" in q or "holiday" in q:
+            sql = """SELECT 
+    CASE WHEN h."Bank holidays" IS NOT NULL THEN 'Bank Holiday' ELSE 'Normal Day' END AS day_type,
+    ROUND(AVG(e.energy_sum), 3) AS avg_daily_kwh,
+    COUNT(DISTINCT e.day) AS days_count
+FROM energy_data e
+LEFT JOIN uk_bank_holidays h ON CAST(e.day AS DATE) = h."Bank holidays"
+WHERE e.energy_count = 48
+GROUP BY day_type;"""
+            return [QueryResult(purpose="Compare consumption on UK bank holidays vs normal days", sql=sql)]
+
         return []
 
     def analyze(self, refined_query: str, data_plan: Any) -> DataAgentOutput:
@@ -149,28 +241,29 @@ class DataAgent:
                 # Still try heuristic queries before giving up
                 fallback_q = self._heuristic_queries(refined_query)
                 if fallback_q:
-                    results = self.execute_queries(fallback_q)
+                    results, errors = self.execute_queries(fallback_q)
                     return DataAgentOutput(
                         status="SUCCESS" if results else "NO_DATA",
                         queries=fallback_q,
                         results=results,
                         summary={"row_count": len(results)},
-                        limitations=[]
+                        limitations=[],
+                        errors=errors,
+                        models_used=["heuristic_only"]
                     )
                 return DataAgentOutput(
                     status="NO_DATA",
                     queries=[],
                     results=[],
                     summary={},
-                    limitations=[f"LLM client not configured for SQL generation: {e}"]
+                    limitations=[f"LLM client not configured for SQL generation: {e}"],
+                    errors=[str(e)],
+                    models_used=[]
                 )
 
-        prompt = DATA_AGENT_PROMPT.format(
-            refined_query=refined_query, 
-            data_plan=data_plan
-        )
-        
-        # User preference: Data Agent starts on 3.8 flash, falls back to 3.7 flash, then 3.6 flash
+        user_prompt = f"Refined Query Plan to execute:\nRefined Query: {refined_query}\nData Plan: {data_plan}"
+
+        # Cascade sequence as requested: 3.8 flash -> 3.7 flash -> 3.6 flash -> 3.5 flash -> 3.5 flash lite
         models_to_try = [
             self.model,
             "gemini-3.8-flash",
@@ -184,37 +277,54 @@ class DataAgent:
 
         llm_plan = None
         last_error = None
+        models_used = []
 
         for m in unique_models:
             try:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(
+                        system_instruction=self.system_prompt,
                         response_mime_type="application/json",
                         response_schema=LLMQueryPlan,
-                        temperature=0.1,
+                        temperature=0.0,
                     ),
                 )
-                response = chat.send_message(prompt)
+                response = chat.send_message(user_prompt)
                 llm_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
+                models_used.append(m)
                 break
             except Exception as e:
                 last_error = e
                 print(f"[DataAgent] Warning: SQL planning failed with {m} ({e})")
 
-        queries_to_run = llm_plan.queries if llm_plan else self._heuristic_queries(refined_query)
+        queries_to_run = llm_plan.queries if (llm_plan and llm_plan.queries) else self._heuristic_queries(refined_query)
         timeline_ack = llm_plan.timeline_acknowledgement if llm_plan else None
 
         if queries_to_run:
-            results = self.execute_queries(queries_to_run)
-            status = "SUCCESS" if results else "NO_DATA"
+            results, exec_errors = self.execute_queries(queries_to_run)
+
+            # Self-correction repair loop: if errors occurred, attempt 1 repair using flash-lite
+            if exec_errors and not results:
+                repaired_plan = self._repair_queries(queries_to_run, exec_errors)
+                if repaired_plan and repaired_plan.queries:
+                    models_used.append(f"{FAST_LLM_MODEL} (repair)")
+                    repaired_results, repaired_errors = self.execute_queries(repaired_plan.queries)
+                    if repaired_results:
+                        results = repaired_results
+                        queries_to_run = repaired_plan.queries
+                        exec_errors = repaired_errors
+
+            status = "SUCCESS" if results else ("ERROR" if exec_errors else "NO_DATA")
             limitations = [timeline_ack] if timeline_ack else []
             return DataAgentOutput(
                 status=status,
                 queries=queries_to_run,
                 results=results,
                 summary={"row_count": len(results)},
-                limitations=limitations
+                limitations=limitations,
+                errors=exec_errors,
+                models_used=models_used
             )
 
         print(f"[DataAgent ERROR] All LLM models failed and no heuristic matched: {last_error}")
@@ -223,5 +333,7 @@ class DataAgent:
             queries=[],
             results=[],
             summary={},
-            limitations=[str(last_error) if last_error else "Unable to execute data analysis."]
+            limitations=["Unable to execute data analysis due to upstream rate limits."],
+            errors=[str(last_error) if last_error else "No valid queries"],
+            models_used=models_used
         )

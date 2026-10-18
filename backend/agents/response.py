@@ -1,5 +1,11 @@
+"""
+Response Agent for Telemachus Energy Intelligence System.
+Synthesizes grounded final answers merging structured DuckDB data and ChromaDB document evidence.
+Adheres to strict brevity, unit labeling, and citation standards.
+"""
+
 import sys
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from pathlib import Path
 from pydantic import BaseModel
 
@@ -7,46 +13,36 @@ sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm
 from config import FAST_LLM_MODEL, LLM_MODEL
 from google.genai import types
+from agents.context_format import format_data_for_llm, format_docs_for_llm
 
-RESPONSE_AGENT_PROMPT = """You are the Response Agent for an Energy Intelligence system.
+RESPONSE_AGENT_SYSTEM_PROMPT = """You are the Response Agent for the Telemachus Energy Intelligence system.
 
-Your job is to produce the final answer to the user's original question using ONLY the information supplied by the upstream agents.
+Your job is to produce a direct, grounded, and concise answer to the user's question using ONLY the provided DATA and DOCUMENT EVIDENCE.
 
-You receive:
-1. The original user query.
-2. The Refiner Agent's interpretation (Refined Query).
-3. Document evidence from the Docs Agent, when available.
-4. Exact structured-data results from the Data Agent, when available.
+CRITICAL FORMATTING & SYNTHESIS RULES:
+1. DECISIVE LEAD:
+   - Begin immediately with 1-2 sentences directly answering the question with specific numbers and explicit units (e.g., "101.336 kWh/day", "-5.64 °C").
+   - Do NOT start with conversational filler (e.g., "Based on the comprehensive dataset analysis...", "Sure! Here is the data you requested...").
 
-YOUR RESPONSIBILITIES:
-1. Answer the user's original question clearly.
-2. Respect the refined interpretation. Make the important assumptions visible.
-3. Ground numerical claims in Data Agent results. Do not calculate a new numerical result from memory.
-4. Ground document-based claims in retrieved evidence. Cite the document name and page.
-5. Mention limitations when the available evidence is insufficient.
-6. Avoid hallucination.
+2. STRUCTURED PRESENTATION:
+   - For rankings, comparisons, or more than 3 data points, use a clean Markdown table or concise bulleted list.
+   - For document-backed questions, summarize the key takeaways in bullet points.
 
-If the Data Agent reports NO_DATA, do not fabricate an answer.
-If the supplied evidence cannot answer the question, say so.
+3. EXPLICIT ASSUMPTIONS:
+   - If technical assumptions were made by the Refiner, include exactly ONE italicized line at the end:
+     *Assumptions: [concise list of assumptions used]*
+   - Do NOT create entire paragraphs or unnecessary headings explaining the obvious.
 
---- CONTEXT ---
-Original Query: {original_query}
+4. CITATIONS & GROUNDING:
+   - Cite document evidence inline using `[filename]` or `[filename, Page X]`.
+   - If retrieved document excerpts are NOT relevant to the specific user question, IGNORE THEM. Never cite irrelevant text.
+   - NEVER invent or calculate new numerical values from memory. Every number must originate from the provided context.
 
-Refined Query / Interpretation: {refined_query}
-
-Assumptions Made: {assumptions}
-
-Document Evidence (Docs Agent):
-{doc_evidence}
-
-Numerical Results (Data Agent):
-{data_results}
-
-Limitations / Errors: {limitations}
-----------------
-
-Please provide the final helpful response based on the context provided above.
+5. BREVITY & TONE:
+   - Keep answers clear and professional, typically under 200-250 words unless the user explicitly requested detailed breakdown.
+   - If DATA STATUS is NO_DATA or ERROR, explain clearly what was not found without exposing internal Python traces or API error payloads.
 """
+
 
 class ResponseAgent:
     def __init__(self, model: str = FAST_LLM_MODEL):
@@ -56,7 +52,8 @@ class ResponseAgent:
             self.client = None
             print(f"[ResponseAgent] Note: LLM client not configured ({e}). Running in resilient fallback mode.")
         self.model = model
-        
+        self.system_prompt = RESPONSE_AGENT_SYSTEM_PROMPT
+
     def synthesize(self, 
                    original_query: str, 
                    refined_query: str, 
@@ -64,31 +61,43 @@ class ResponseAgent:
                    doc_evidence: Dict[str, Any], 
                    data_results: Dict[str, Any],
                    limitations: List[str]) -> str:
-                       
+        
+        # Build structured context using context_format
+        formatted_data = format_data_for_llm(data_results)
+        formatted_docs = format_docs_for_llm(doc_evidence)
+        assumptions_str = "; ".join(assumptions) if assumptions else "None"
+        limitations_str = "; ".join(limitations) if limitations else "None"
+
+        user_prompt = f"""USER QUERY: {original_query}
+REFINED INTERPRETATION: {refined_query}
+ASSUMPTIONS: {assumptions_str}
+LIMITATIONS / CAVEATS: {limitations_str}
+
+=== STRUCTURED DATA FROM DUCKDB ===
+{formatted_data}
+
+=== RETRIEVED DOCUMENT EVIDENCE ===
+{formatted_docs}
+
+Please produce the final grounded answer following the formatting guidelines."""
+
         models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
-        # Remove duplicates while preserving order
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
         if self.client:
-            prompt = RESPONSE_AGENT_PROMPT.format(
-                original_query=original_query,
-                refined_query=refined_query,
-                assumptions=assumptions,
-                doc_evidence=doc_evidence,
-                data_results=data_results,
-                limitations=limitations
-            )
             for m in unique_models:
                 try:
                     chat = self.client.chats.create(
                         model=m,
                         config=types.GenerateContentConfig(
+                            system_instruction=self.system_prompt,
                             temperature=0.1,
                         ),
                     )
-                    response = chat.send_message(prompt)
-                    return response.text
+                    response = chat.send_message(user_prompt)
+                    if response.text and response.text.strip():
+                        return response.text.strip()
                 except Exception as e:
                     print(f"[ResponseAgent] Warning during LLM generation with {m}: {e}")
 
@@ -104,27 +113,25 @@ class ResponseAgent:
             response_parts.append("| " + " | ".join(["---"] * len(headers)) + " |")
             for row in results[:15]:
                 response_parts.append("| " + " | ".join(str(row.get(h, '')) for h in headers) + " |")
+            if assumptions:
+                response_parts.append(f"\n*Assumptions: {'; '.join(assumptions)}*")
             return "\n".join(response_parts)
 
         # Grounded fallback synthesis directly from retrieved RAG evidence
-        sources = doc_evidence.get("sources", [])
-        if sources:
+        sources = doc_evidence.get("sources", []) if doc_evidence else []
+        valid_sources = [s for s in sources if not s.get("low_relevance", False)]
+        if valid_sources:
             response_parts = [
-                f"### Evidence from Retrieved Documents\n",
-                f"Based on the indexed energy reports and reference documentation:\n"
+                "### Evidence from Retrieved Documents\n",
+                "Based on indexed reference documentation:\n"
             ]
-            for i, src in enumerate(sources[:3]):
+            for i, src in enumerate(valid_sources[:3]):
                 source_name = Path(src.get('source', 'document')).name
                 page_info = f" (Page {src.get('page')})" if src.get('page') else ""
                 relevance_info = f" [Relevance: {src.get('relevance', 0):.0%}]"
                 response_parts.append(f"**{i+1}. `{source_name}`{page_info}{relevance_info}:**\n> {src.get('text', '').strip()}\n")
-            
-            if not self.client:
-                response_parts.append("\n*(Tip: Add `gemini_api_key` to `.env` to enable full conversational LLM synthesis)*")
             return "\n".join(response_parts)
-            
+
         if limitations:
-            return f"I could not retrieve records for your query due to technical limitations: {'; '.join(limitations)}"
+            return f"I could not retrieve records for your query due to dataset boundaries: {'; '.join(limitations)}"
         return "I could not find relevant documentation or dataset records answering your query."
-
-

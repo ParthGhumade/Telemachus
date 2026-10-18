@@ -57,48 +57,46 @@ class Orchestrator:
                 "What is the average consumption for Standard vs Time of Use tariffs?"
             ]
 
-    def process_query(self, query: str, return_details: bool = False):
+    def process_query(self, query: str, history: list = None, return_details: bool = False):
         print(f"\n--- Orchestrating Query: '{query}' ---")
         
-        # 1. Refiner Agent
+        # 1. Refiner Agent (resolves intent, defaults, and prior conversation context)
         print("\n1. Refiner Agent analyzing intent...")
-        refiner_output = self.refiner.refine(query)
+        refiner_output = self.refiner.refine(query, history=history)
         
-        if refiner_output.status == "NEEDS_CLARIFICATION":
-            question = refiner_output.clarification.question
-            options = refiner_output.clarification.options
-            print(f"Agent requires clarification: {question}")
-            print(f"Options: {options}")
-            options_str = "\n".join([f"- {opt}" for opt in options])
-            msg = f"Clarification required: {question}\n{options_str}"
-            if return_details:
-                return {
-                    "response": msg,
-                    "sources": [],
-                    "followups": options,
-                    "intent": "clarification_needed",
-                    "sql_queries": [],
-                    "status": "needs_clarification"
-                }
-            return msg
-            
         print(f"Intent: {refiner_output.intent}")
         print(f"Refined Query: {refiner_output.refined_query}")
+        if refiner_output.assumptions:
+            print(f"Assumptions: {'; '.join(refiner_output.assumptions)}")
         
         # 2. Routing
         doc_evidence = {}
         if refiner_output.requires_docs and self.docs_agent:
             print("\n2a. Docs Agent retrieving evidence...")
-            # We can use the refined search queries if available, else original query
-            search_query = query
+            # Retrieve across all search queries and deduplicate
+            search_queries = [query]
             if refiner_output.doc_plan and refiner_output.doc_plan.search_queries:
-                search_query = refiner_output.doc_plan.search_queries[0]
+                search_queries = refiner_output.doc_plan.search_queries[:3]
                 
-            doc_evidence = self.docs_agent.retrieve(search_query)
-            print(f"Retrieved {len(doc_evidence.get('sources', []))} chunks.")
+            combined_sources = []
+            seen_texts = set()
+            for sq in search_queries:
+                ev = self.docs_agent.retrieve(sq)
+                for src in ev.get("sources", []):
+                    # Dedup by the first 100 characters of text
+                    key = src.get("text", "")[:100]
+                    if key not in seen_texts:
+                        seen_texts.add(key)
+                        combined_sources.append(src)
+
+            # Sort by relevance descending, cap at top 5
+            combined_sources.sort(key=lambda s: s.get("relevance", 0.0), reverse=True)
+            doc_evidence = {"sources": combined_sources[:5]}
+            print(f"Retrieved {len(doc_evidence.get('sources', []))} unique chunks.")
         
         data_results = {}
         limitations = []
+        data_models_used = []
         if refiner_output.requires_data:
             print("\n2b. Data Agent executing DuckDB queries...")
             data_output = self.data_agent.analyze(
@@ -106,14 +104,16 @@ class Orchestrator:
                 data_plan=refiner_output.data_plan.dict() if refiner_output.data_plan else {}
             )
             data_results = {
+                "status": data_output.status,
                 "queries": [q.dict() for q in data_output.queries],
                 "results": data_output.results,
                 "summary": data_output.summary
             }
             limitations = data_output.limitations
+            data_models_used = data_output.models_used
             print(f"Status: {data_output.status}. Retrieved {data_output.summary.get('row_count', 0)} rows.")
-            if data_output.status == "ERROR" and limitations:
-                print(f"[DataAgent] Errors: {limitations}")
+            if data_output.status == "ERROR" and data_output.errors:
+                print(f"[DataAgent Errors] {data_output.errors}")
             
         # 3. Response Agent
         print("\n3. Response Agent synthesizing final answer...")
@@ -129,10 +129,19 @@ class Orchestrator:
         print("\n--- FINAL ANSWER ---")
         print(final_answer)
         print("--------------------")
+
+        models_used = {
+            "refiner": self.refiner.model,
+            "data": data_models_used if refiner_output.requires_data else ["not_invoked"],
+            "response": self.response_agent.model
+        }
+        print(f"[models_used] Refiner: {models_used['refiner']} | Data: {models_used['data']} | Response: {models_used['response']}")
         
         if return_details:
             formatted_sources = []
             for s in doc_evidence.get("sources", []):
+                if s.get("low_relevance"):
+                    continue
                 src_name = Path(s.get("source", "Document")).name
                 page_info = f" (Page {s['page']})" if s.get("page") else ""
                 formatted_sources.append({
@@ -149,8 +158,10 @@ class Orchestrator:
                 "sources": formatted_sources,
                 "followups": followups,
                 "intent": refiner_output.intent,
+                "assumptions": refiner_output.assumptions,
                 "sql_queries": sql_list,
                 "data_rows": len(data_results.get("results", [])) if data_results else 0,
+                "models_used": models_used,
                 "status": "success"
             }
             

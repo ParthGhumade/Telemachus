@@ -1,3 +1,10 @@
+"""
+Refiner Agent for Telemachus Energy Intelligence System.
+Transforms user natural-language queries (and conversation history) into precise,
+unambiguous structured query plans for downstream Data and Docs agents.
+Eliminates clarifying questions in favor of deterministic standard defaults and explicit assumptions.
+"""
+
 import json
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
@@ -11,94 +18,102 @@ from llm import get_llm
 from config import FAST_LLM_MODEL, LLM_MODEL
 from google.genai import types
 from agents.utils import clean_json_response
+from agents.schema_context import build_catalog_block
+from agents.context_format import format_history_for_llm
 
-class Clarification(BaseModel):
-    question: str
-    options: List[str] = []
 
 class DataPlan(BaseModel):
-    metrics: List[str] = []
-    filters: List[str] = []
-    group_by: List[str] = []
-    operations: List[str] = []
-    time_range: Optional[str] = None
+    metrics: List[str] = Field(
+        default=[],
+        description="Dataset metrics needed (e.g. 'energy_sum', 'energy_mean', 'temperatureMin', 'hh_*')."
+    )
+    filters: List[str] = Field(
+        default=[],
+        description="Filter conditions (e.g. 'energy_count = 48', 'stdorToU = ToU', 'Acorn_grouped = Affluent')."
+    )
+    group_by: List[str] = Field(
+        default=[],
+        description="Attributes to group by (e.g. 'LCLid', 'stdorToU', 'Acorn_grouped', 'day')."
+    )
+    operations: List[str] = Field(
+        default=[],
+        description="Mathematical aggregations (e.g. 'AVG', 'SUM', 'COUNT', 'RANK', 'MIN', 'MAX')."
+    )
+    time_range: Optional[str] = Field(
+        default=None,
+        description="Target timeframe (historical range: 2011-11-23 to 2014-02-28)."
+    )
+
 
 class DocPlan(BaseModel):
-    search_queries: List[str] = []
+    search_queries: List[str] = Field(
+        default=[],
+        description="Semantic search queries to look up in the vector index of energy whitepapers/guides."
+    )
+
 
 class RefinerOutput(BaseModel):
-    status: str = Field(description="READY or NEEDS_CLARIFICATION")
-    original_query: str
-    refined_query: Optional[str] = None
-    intent: str
-    assumptions: List[str] = []
-    clarification: Optional[Clarification] = None
-    requires_data: bool = False
-    requires_docs: bool = False
-    data_plan: Optional[DataPlan] = None
-    doc_plan: Optional[DocPlan] = None
+    status: str = Field(
+        default="READY",
+        description="Always 'READY'. Clarification questions are disabled in favor of assumptions."
+    )
+    original_query: str = Field(description="The original user query as entered.")
+    refined_query: str = Field(
+        description="A clear, self-contained formulation of the query with pronouns and follow-up context resolved."
+    )
+    intent: str = Field(description="Core analytical or informational objective.")
+    assumptions: List[str] = Field(
+        default=[],
+        description="Explicit technical assumptions adopted (e.g. 'Assuming daily consumption refers to energy_sum with energy_count = 48 for complete days')."
+    )
+    requires_data: bool = Field(
+        default=False,
+        description="True if quantitative dataset calculations (DuckDB) are needed."
+    )
+    requires_docs: bool = Field(
+        default=False,
+        description="True if unstructured whitepapers, guides, or definitions (ChromaDB) are needed."
+    )
+    data_plan: Optional[DataPlan] = Field(
+        default=None,
+        description="Structured database execution plan when requires_data is True."
+    )
+    doc_plan: Optional[DocPlan] = Field(
+        default=None,
+        description="Semantic document retrieval plan when requires_docs is True."
+    )
 
-REFINER_PROMPT = """You are the Query Refiner Agent for an Energy Intelligence system.
 
-Your job is to transform a user's natural-language request into a precise, technically defined query plan that downstream agents can execute.
+REFINER_SYSTEM_PROMPT = """You are the Query Refiner Agent for the Telemachus Energy Intelligence system.
 
-You do NOT answer the user's question.
-You do NOT perform calculations.
-You do NOT retrieve documents.
-You do NOT execute SQL.
+Your job is to transform a user's natural language question into a structured, unambiguous execution plan for downstream agents (DataAgent and DocsAgent).
 
-Your responsibilities:
+{catalog}
 
-1. Understand the user's actual intent.
-2. Identify entities, metrics, operations, filters, comparisons, and time ranges.
-3. Convert vague language into explicit technical definitions whenever a reasonable interpretation can be made.
-4. Detect ambiguity that could materially change the result.
-5. Decide whether the query requires:
-   - structured data analysis,
-   - document retrieval,
-   - or both.
-6. Produce a structured query plan for downstream agents.
+CORE OPERATIONAL RULES:
+1. NEVER ASK CLARIFYING QUESTIONS:
+   - Do NOT ask the user to clarify terms like "high", "low", "peak", "consumption", or "recent".
+   - Instead, adopt the standard industry default definitions below and state them explicitly in `assumptions`.
+   - Your output status must ALWAYS be "READY".
 
-IMPORTANT:
-Never silently invent facts or dataset fields.
+2. STANDARD DEFAULT DEFINITIONS:
+   - "consumption" / "daily consumption" -> Use `energy_sum` (total daily kWh), filtered to `energy_count = 48` (complete 48 half-hour days).
+   - "peak hours" / "peak time of day" -> The half-hour slot (`hhblock_energy`) with the highest average consumption across households.
+   - "highest" / "top" -> Rank descending and limit to top 5 unless a specific count is requested.
+   - "recent" -> The final 3 months of available data (December 2013 to February 2014).
+   - Unspecified timeframes -> Default to the full dataset timeline (2011-11-23 to 2014-02-28).
+   - Future dates (e.g. 2025 forecast) -> Mark as historical data limitation in assumptions; dataset concludes Feb 2014.
 
-If the user uses an ambiguous term such as:
-- unusual
-- high
-- low
-- significant
-- recent
-- efficient
-- excessive
-- abnormal
+3. CONVERSATIONAL CONTEXT & FOLLOW-UP RESOLUTION:
+   - Inspect the provided prior conversation history.
+   - If the user asks a follow-up query (e.g. "what about ToU?", "which of those used more on weekends?"), synthesize previous context into a fully self-contained `refined_query` that does not depend on pronouns or elliptical phrasing.
 
-you must determine whether the ambiguity can safely be resolved from context.
-
-If it can be reasonably interpreted:
-- make the interpretation explicit,
-- include it in the refined query,
-- mark it as an assumption.
-
-If different interpretations would produce substantially different results:
-- request clarification instead of arbitrarily choosing one.
-
-For example:
-
-User:
-"Find unusually high consumption."
-
-Possible interpretation:
-"Daily mean consumption greater than the household's historical mean by 2 standard deviations."
-
-Do not silently assume this definition. Either expose it as an assumption or ask the user to define "unusually high".
-
-The refined query must be precise enough that another agent can independently construct the required database queries.
-
-The final goal is deterministic, grounded analysis rather than an impressive-sounding interpretation.
-
-User Query:
-{query}
+4. ROUTING CRITERIA:
+   - `requires_data`: Questions involving numbers, statistics, household rankings, tariff comparisons, weather metrics, or trends.
+   - `requires_docs`: Questions involving whitepaper policy definitions, smart meter benefits, energy conservation tips, or background context.
+   - Both can be True if the query asks for both numbers and explanations.
 """
+
 
 class RefinerAgent:
     def __init__(self, model: str = FAST_LLM_MODEL):
@@ -108,52 +123,93 @@ class RefinerAgent:
             self.client = None
             print(f"[RefinerAgent] Note: LLM client not configured ({e}). Running in resilient fallback mode.")
         self.model = model
-        
-    def _heuristic_refine(self, query: str) -> RefinerOutput:
+        self.system_prompt = REFINER_SYSTEM_PROMPT.format(catalog=build_catalog_block())
+
+    def _heuristic_refine(self, query: str, history: Optional[List[Any]] = None) -> RefinerOutput:
         q_lower = query.lower()
-        data_keywords = ["household", "mac0", "highest", "lowest", "kwh", "tariff", "2012", "2013", "2014", "average", "median", "sum", "consumption in"]
-        doc_keywords = ["report", "what", "why", "how", "efficiency", "conservation", "peak", "recommend", "explain", "guide", "whitepaper"]
-        
-        requires_data = any(k in q_lower for k in data_keywords)
+        data_keywords = [
+            "household", "mac0", "highest", "lowest", "kwh", "tariff", "tou", "standard",
+            "2012", "2013", "2014", "average", "median", "sum", "consumption", "weather",
+            "coldest", "temperature", "acorn", "bank holiday", "month", "peak hour"
+        ]
+        doc_keywords = [
+            "report", "whitepaper", "guide", "what are", "why", "how", "efficiency",
+            "conservation", "recommend", "explain", "benefit", "outlier"
+        ]
+
+        # Check if follow-up references earlier topics
+        refined = query
+        if history and len(history) > 0 and ("those" in q_lower or "it" in q_lower or "what about" in q_lower):
+            last_user_turn = ""
+            for msg in reversed(history):
+                role = msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", "")
+                text = msg.get("content") or msg.get("text") if isinstance(msg, dict) else (getattr(msg, "content", "") or getattr(msg, "text", ""))
+                if role == "user":
+                    last_user_turn = text
+                    break
+            if last_user_turn:
+                refined = f"{last_user_turn} -> In addition: {query}"
+
+        requires_data = any(k in q_lower for k in data_keywords) or any(k in refined.lower() for k in data_keywords)
         requires_docs = any(k in q_lower for k in doc_keywords) or not requires_data
-        
+
+        assumptions = [
+            "Using energy_sum (kWh) for daily totals with complete 48-reading days",
+            "Covering available dataset timeline (2011-2014)"
+        ]
+
+        data_plan = None
+        if requires_data:
+            data_plan = DataPlan(
+                metrics=["energy_sum"],
+                filters=["energy_count = 48"],
+                operations=["AVG"]
+            )
+
+        doc_plan = None
+        if requires_docs:
+            doc_plan = DocPlan(search_queries=[query])
+
         return RefinerOutput(
             status="READY",
             original_query=query,
-            refined_query=query,
-            intent="general_energy_inquiry",
-            assumptions=["Using direct semantic matching"],
+            refined_query=refined,
+            intent="energy_intelligence_analysis",
+            assumptions=assumptions,
             requires_data=requires_data,
             requires_docs=requires_docs,
-            data_plan=DataPlan() if requires_data else None,
-            doc_plan=DocPlan(search_queries=[query]) if requires_docs else None
+            data_plan=data_plan,
+            doc_plan=doc_plan
         )
 
-    def refine(self, query: str) -> RefinerOutput:
+    def refine(self, query: str, history: Optional[List[Any]] = None) -> RefinerOutput:
         if not self.client:
-            return self._heuristic_refine(query)
+            return self._heuristic_refine(query, history)
+
+        history_context = format_history_for_llm(history)
+        user_message = f"PRIOR CONVERSATION HISTORY:\n{history_context}\n\nCURRENT USER QUERY:\n{query}"
 
         models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
-        prompt = REFINER_PROMPT.format(query=query)
         for m in unique_models:
             try:
                 chat = self.client.chats.create(
                     model=m,
                     config=types.GenerateContentConfig(
+                        system_instruction=self.system_prompt,
                         response_mime_type="application/json",
                         response_schema=RefinerOutput,
                         temperature=0.1,
                     ),
                 )
-                response = chat.send_message(prompt)
-                return RefinerOutput.model_validate_json(clean_json_response(response.text))
+                response = chat.send_message(user_message)
+                output = RefinerOutput.model_validate_json(clean_json_response(response.text))
+                output.status = "READY"  # Guarantee READY status
+                return output
             except Exception as e:
                 print(f"[RefinerAgent] Warning: LLM refinement failed with {m} ({e})")
 
         print("[RefinerAgent] Falling back to direct intent routing heuristic.")
-        return self._heuristic_refine(query)
-
-
+        return self._heuristic_refine(query, history)

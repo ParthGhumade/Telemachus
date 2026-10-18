@@ -193,14 +193,15 @@ class DocsAgent:
                 "relevance": relevance
             })
 
-        # Fallback: if all results were below threshold, return top 1 if available
+        # Fallback: if all results were below threshold, return top 1 marked as low_relevance
         if not sources and results:
             doc, distance = results[0]
             sources.append({
                 "text": doc.page_content,
                 "source": (doc.metadata or {}).get("source", "unknown"),
                 "page": (doc.metadata or {}).get("page", 1),
-                "relevance": round(max(0.0, min(1.0, 1.0 - distance)), 4)
+                "relevance": round(max(0.0, min(1.0, 1.0 - distance)), 4),
+                "low_relevance": True
             })
 
         return {"sources": sources}

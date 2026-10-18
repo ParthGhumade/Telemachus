@@ -1491,13 +1491,27 @@
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 120000);
       try {
+        // Build prior conversation history (excluding current user message)
+        let historyPayload = [];
+        try {
+          const c = getActiveConvo();
+          if (c && c.messages && c.messages.length > 1) {
+            historyPayload = c.messages.slice(0, -1).slice(-8).map(m => ({
+              role: m.role === 'user' ? 'user' : 'assistant',
+              content: (m.text || '').slice(0, 500)
+            }));
+          }
+        } catch (hErr) {
+          console.warn('Could not extract conversation history:', hErr);
+        }
+
         const res = await fetch(`${API_BASE}/api/query`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Bypass-Tunnel-Reminder': 'true'
           },
-          body: JSON.stringify({ query: msg }),
+          body: JSON.stringify({ query: msg, history: historyPayload }),
           signal: controller.signal
         });
         clearTimeout(timeoutId);

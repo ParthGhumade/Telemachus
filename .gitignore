@@ -53,6 +53,7 @@ backend/dataset/*.zip
 
 # Test artifacts & logs
 test_results*.json
+backend/eval/results/
 *.log
 
 # IDE & OS

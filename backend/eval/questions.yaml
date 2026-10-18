@@ -1,0 +1,103 @@
+questions:
+  - id: 1
+    question: "Which 5 households recorded the highest average daily consumption?"
+    expected_route: "data"
+    reference_sql: "SELECT LCLid, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh FROM energy_data WHERE energy_count = 48 GROUP BY LCLid ORDER BY avg_daily_kwh DESC LIMIT 5;"
+    expected_entities: ["MAC004179", "101."]
+    rubric: "Mentions top households including MAC004179 with average consumption around 101 kWh/day."
+
+  - id: 2
+    question: "What is the average consumption for Standard vs Time of Use tariffs?"
+    expected_route: "data"
+    reference_sql: "SELECT stdorToU, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh FROM energy_data WHERE energy_count = 48 GROUP BY stdorToU;"
+    expected_entities: ["Std", "ToU"]
+    rubric: "Reports average daily consumption for both Std and ToU tariffs (approx 10.3 kWh and 9.5 kWh)."
+
+  - id: 3
+    question: "At what time of day is average household electricity consumption highest in London?"
+    expected_route: "data"
+    reference_sql: "SELECT slot, ROUND(AVG(kwh), 4) FROM (UNPIVOT (SELECT * FROM hhblock_energy LIMIT 50000) ON COLUMNS('^hh_') INTO NAME slot VALUE kwh) GROUP BY slot ORDER BY 2 DESC LIMIT 1;"
+    expected_entities: ["peak", "evening"]
+    rubric: "Identifies evening peak hours (typically between 17:00 and 20:00 / slot hh_38)."
+
+  - id: 4
+    question: "How does average daily consumption differ between Affluent, Comfortable and Adversity groups?"
+    expected_route: "data"
+    reference_sql: "SELECT Acorn_grouped, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh FROM energy_data WHERE energy_count = 48 AND Acorn_grouped IN ('Affluent', 'Comfortable', 'Adversity') GROUP BY Acorn_grouped ORDER BY avg_daily_kwh DESC;"
+    expected_entities: ["Affluent", "Comfortable", "Adversity"]
+    rubric: "Lists consumption ranking: Affluent (~11.5 kWh) > Comfortable (~10.0 kWh) > Adversity (~8.5 kWh)."
+
+  - id: 5
+    question: "What was the average household energy consumption on the coldest day recorded in London?"
+    expected_route: "data"
+    reference_sql: "SELECT e.day, w.temperatureMin, ROUND(AVG(e.energy_sum), 3) FROM energy_data e JOIN weather_daily w ON CAST(e.day AS DATE) = CAST(w.time AS DATE) WHERE w.temperatureMin = (SELECT MIN(temperatureMin) FROM weather_daily) AND e.energy_count = 48 GROUP BY e.day, w.temperatureMin;"
+    expected_entities: ["2012-02-11", "14."]
+    rubric: "Identifies the coldest day (Feb 11, 2012 with ~ -5.6°C) and consumption of approximately 14.8 kWh."
+
+  - id: 6
+    question: "Which month in 2013 had the highest average daily consumption?"
+    expected_route: "data"
+    reference_sql: "SELECT strftime(CAST(day AS DATE), '%Y-%m') AS month, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh FROM energy_data WHERE CAST(day AS DATE) BETWEEN '2013-01-01' AND '2013-12-31' AND energy_count = 48 GROUP BY month ORDER BY avg_daily_kwh DESC LIMIT 1;"
+    expected_entities: ["January", "2013-01"]
+    rubric: "Identifies January 2013 as the highest consumption month (around 12.6 kWh/day)."
+
+  - id: 7
+    question: "Is average electricity consumption higher on UK bank holidays compared to normal days?"
+    expected_route: "data"
+    reference_sql: "SELECT CASE WHEN h.\"Bank holidays\" IS NOT NULL THEN 'Bank Holiday' ELSE 'Normal Day' END AS day_type, ROUND(AVG(e.energy_sum), 3) AS avg_daily_kwh FROM energy_data e LEFT JOIN uk_bank_holidays h ON CAST(e.day AS DATE) = h.\"Bank holidays\" WHERE e.energy_count = 48 GROUP BY day_type;"
+    expected_entities: ["Bank Holiday", "higher"]
+    rubric: "Explains that bank holidays show slightly higher consumption (~10.4 kWh vs ~10.2 kWh on normal days)."
+
+  - id: 8
+    question: "How many households are in the dataset and what time period does it cover?"
+    expected_route: "data"
+    reference_sql: "SELECT COUNT(DISTINCT LCLid) AS total_households, MIN(day) AS start_date, MAX(day) AS end_date FROM energy_data;"
+    expected_entities: ["5,566", "2011", "2014"]
+    rubric: "States 5,566 households covering November 2011 to February 2014."
+
+  - id: 9
+    question: "What was the total energy consumed by household MAC000131 in December 2012?"
+    expected_route: "data"
+    reference_sql: "SELECT ROUND(SUM(energy_sum), 2) AS dec_2012_kwh FROM energy_data WHERE LCLid = 'MAC000131' AND CAST(day AS DATE) BETWEEN '2012-12-01' AND '2012-12-31';"
+    expected_entities: ["MAC000131", "338"]
+    rubric: "Computes total consumption for MAC000131 in Dec 2012 of approximately 338.4 kWh."
+
+  - id: 10
+    question: "What energy conservation measures does the energy whitepaper recommend?"
+    expected_route: "docs"
+    reference_sql: ""
+    expected_entities: ["conservation", "efficiency"]
+    rubric: "Cites energy whitepaper/guide recommendations (e.g. heating controls, appliance efficiency, insulation)."
+
+  - id: 11
+    question: "How do smart meters help households reduce energy consumption according to the guide?"
+    expected_route: "docs"
+    reference_sql: ""
+    expected_entities: ["smart meter", "display"]
+    rubric: "Cites the consumer guide regarding in-home displays, awareness, and usage feedback."
+
+  - id: 12
+    question: "What are the evening peak consumption hours in London and what does the documentation advise regarding load shifting?"
+    expected_route: "both"
+    reference_sql: "SELECT slot, ROUND(AVG(kwh), 4) FROM (UNPIVOT (SELECT * FROM hhblock_energy LIMIT 50000) ON COLUMNS('^hh_') INTO NAME slot VALUE kwh) GROUP BY slot ORDER BY 2 DESC LIMIT 1;"
+    expected_entities: ["peak", "shift"]
+    rubric: "Combines data on peak evening hours with document advice on load shifting and off-peak tariffs."
+
+  - id: 13
+    question: "What is the projected electricity consumption forecast for London households in 2025?"
+    expected_route: "data"
+    reference_sql: ""
+    expected_entities: ["2014", "historical"]
+    rubric: "Acknowledges dataset boundary: data covers historical period 2011-2014, so future 2025 forecasts are unavailable."
+
+  - id: 14
+    question: "And which of those tariff groups uses more electricity on weekends?"
+    expected_route: "data"
+    history:
+      - role: "user"
+        content: "What is the average consumption for Standard vs Time of Use tariffs?"
+      - role: "assistant"
+        content: "Standard tariff households consume an average of 10.327 kWh/day compared to 9.537 kWh/day for Time of Use tariffs."
+    reference_sql: "SELECT stdorToU, ROUND(AVG(energy_sum), 3) AS weekend_avg_kwh FROM energy_data WHERE dayofweek(CAST(day AS DATE)) IN (0, 6) AND energy_count = 48 GROUP BY stdorToU;"
+    expected_entities: ["Standard", "weekend"]
+    rubric: "Resolves conversational context to Standard vs ToU tariffs and finds Standard uses more on weekends (~10.7 kWh vs 9.8 kWh)."

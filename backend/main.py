@@ -44,6 +44,7 @@ from typing import List, Dict, Any, Optional
 
 class QueryRequest(BaseModel):
     query: str
+    history: List[Dict[str, Any]] = []
 
 
 class QueryResponse(BaseModel):
@@ -54,6 +55,7 @@ class QueryResponse(BaseModel):
     intent: Optional[str] = None
     sql_queries: List[str] = []
     data_rows: int = 0
+    models_used: Optional[Dict[str, Any]] = None
     status: str = "success"
 
 
@@ -74,7 +76,7 @@ def query_energy_intelligence(request: QueryRequest):
     
     try:
         orc = get_orchestrator()
-        result = orc.process_query(request.query, return_details=True)
+        result = orc.process_query(request.query, history=request.history, return_details=True)
         if isinstance(result, dict):
             return QueryResponse(
                 query=request.query,
@@ -84,6 +86,7 @@ def query_energy_intelligence(request: QueryRequest):
                 intent=result.get("intent"),
                 sql_queries=result.get("sql_queries", []),
                 data_rows=result.get("data_rows", 0),
+                models_used=result.get("models_used"),
                 status=result.get("status", "success")
             )
         return QueryResponse(
