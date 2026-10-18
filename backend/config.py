@@ -23,7 +23,9 @@ def require_api_key():
     return key
 
 # Model Configurations
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash")
+DATA_LLM_MODEL = os.getenv("DATA_LLM_MODEL") or os.getenv("LLM_MODEL", "gemini-3.8-flash")
+FAST_LLM_MODEL = os.getenv("FAST_LLM_MODEL", "gemini-3.5-flash-lite")
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.8-flash")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001")
 
 

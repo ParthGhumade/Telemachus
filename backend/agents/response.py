@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm
-from config import LLM_MODEL
+from config import FAST_LLM_MODEL, LLM_MODEL
 from google.genai import types
 
 RESPONSE_AGENT_PROMPT = """You are the Response Agent for an Energy Intelligence system.
@@ -49,7 +49,7 @@ Please provide the final helpful response based on the context provided above.
 """
 
 class ResponseAgent:
-    def __init__(self, model: str = LLM_MODEL):
+    def __init__(self, model: str = FAST_LLM_MODEL):
         try:
             self.client = get_llm()
         except Exception as e:
@@ -65,7 +65,7 @@ class ResponseAgent:
                    data_results: Dict[str, Any],
                    limitations: List[str]) -> str:
                        
-        models_to_try = [self.model, "gemini-3-flash-preview", "gemini-flash-lite-latest"]
+        models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
         # Remove duplicates while preserving order
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]

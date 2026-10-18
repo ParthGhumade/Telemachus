@@ -8,7 +8,7 @@ from pathlib import Path
 # Add backend to path so we can import llm
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm
-from config import LLM_MODEL
+from config import FAST_LLM_MODEL, LLM_MODEL
 from google.genai import types
 from agents.utils import clean_json_response
 
@@ -101,7 +101,7 @@ User Query:
 """
 
 class RefinerAgent:
-    def __init__(self, model: str = LLM_MODEL):
+    def __init__(self, model: str = FAST_LLM_MODEL):
         try:
             self.client = get_llm()
         except Exception as e:
@@ -133,7 +133,7 @@ class RefinerAgent:
         if not self.client:
             return self._heuristic_refine(query)
 
-        models_to_try = [self.model, "gemini-3-flash-preview", "gemini-flash-lite-latest"]
+        models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 

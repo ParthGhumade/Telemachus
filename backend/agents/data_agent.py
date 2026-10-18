@@ -7,7 +7,7 @@ from pathlib import Path
 # Add backend to path so we can import modules
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm
-from config import LLM_MODEL
+from config import DATA_LLM_MODEL, LLM_MODEL
 from database import get_connection
 from google.genai import types
 from agents.utils import clean_json_response
@@ -81,7 +81,7 @@ Provide your response with the required queries. The actual execution will be pe
 """
 
 class DataAgent:
-    def __init__(self, model: str = LLM_MODEL):
+    def __init__(self, model: str = DATA_LLM_MODEL):
         try:
             self.client = get_llm()
         except Exception as e:
@@ -170,7 +170,15 @@ class DataAgent:
             data_plan=data_plan
         )
         
-        models_to_try = [self.model, "gemini-3-flash-preview", "gemini-flash-lite-latest"]
+        # User preference: Data Agent starts on 3.8 flash, falls back to 3.7 flash, then 3.6 flash
+        models_to_try = [
+            self.model,
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite"
+        ]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
