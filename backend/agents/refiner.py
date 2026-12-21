@@ -16,7 +16,7 @@ from pathlib import Path
 # Add backend to path so we can import llm
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm, groq_chat
-from config import REFINER_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
+from config import REFINER_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL, REFINER_TIMEOUT_SECONDS
 from agents.utils import clean_json_response
 from agents.schema_context import build_catalog_block
 from agents.context_format import format_history_for_llm
@@ -243,6 +243,7 @@ class RefinerAgent:
                     user_message=user_message,
                     temperature=0.1,
                     json_mode=True,
+                    timeout=REFINER_TIMEOUT_SECONDS,
                 )
                 api_ms = (time.perf_counter() - t_call) * 1000
                 record_tokens("refiner", usage)

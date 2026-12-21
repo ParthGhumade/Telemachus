@@ -4,61 +4,107 @@ Synthesizes grounded final answers merging structured DuckDB data and ChromaDB d
 Adheres to strict brevity, unit labeling, and citation standards.
 """
 
+import json
 import sys
 import time
 from typing import Dict, Any, List, Optional
 from pathlib import Path
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm, groq_chat
-from config import RESPONSE_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
+from config import RESPONSE_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL, RESPONSE_TIMEOUT_SECONDS
 from agents.context_format import format_data_for_llm, format_docs_for_llm
+from agents.utils import clean_json_response
 from agents.timing import record_step, set_agent_total, record_tokens
+
+
+class ResponseTable(BaseModel):
+    headers: List[str] = Field(default_factory=list, description="Column headers with units where applicable.")
+    rows: List[List[str]] = Field(default_factory=list, description="Data rows matching the header columns.")
+
+
+class StructuredResponse(BaseModel):
+    lead: str = Field(description="Direct 1-2 sentence answer with specific numbers and explicit units. No filler.")
+    key_points: List[str] = Field(
+        default_factory=list,
+        description="Optional concise bullet points. Do NOT duplicate rows already shown in the table."
+    )
+    table: Optional[ResponseTable] = Field(
+        default=None,
+        description="Structured table for rankings, comparisons, or more than 3 data points. Leave null if not needed."
+    )
+    citations: List[str] = Field(
+        default_factory=list,
+        description="Relevant source filenames (with page if available) actually used to support the answer."
+    )
+
+
+def render_structured_response(
+    sr: StructuredResponse,
+    assumptions: List[str],
+    data_rows: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Deterministically renders StructuredResponse + Refiner assumptions to clean Markdown.
+    If the LLM omitted a table when DuckDB returned >= 2 rows, builds the table directly
+    from the DuckDB rows so tabular results are always shown reliably.
+    """
+    parts: List[str] = []
+    if sr.lead and sr.lead.strip():
+        parts.append(sr.lead.strip())
+
+    table_headers: List[str] = []
+    table_rows: List[List[str]] = []
+    if sr.table and sr.table.headers and sr.table.rows:
+        table_headers = [str(h).strip() for h in sr.table.headers]
+        table_rows = [[str(c).strip() for c in row] for row in sr.table.rows]
+    elif data_rows and len(data_rows) >= 2:
+        table_headers = [str(k) for k in data_rows[0].keys()]
+        table_rows = [[str(r.get(k, "")) for k in data_rows[0].keys()] for r in data_rows[:25]]
+
+    if table_headers and table_rows:
+        table_lines = [
+            "| " + " | ".join(table_headers) + " |",
+            "| " + " | ".join(["---"] * len(table_headers)) + " |",
+        ]
+        for row in table_rows:
+            padded = row[: len(table_headers)]
+            while len(padded) < len(table_headers):
+                padded.append("")
+            table_lines.append("| " + " | ".join(padded) + " |")
+        parts.append("\n".join(table_lines))
+
+    # Avoid duplicating rows in bullets when a deterministic table was rendered
+    if not (sr.table and sr.table.headers and sr.table.rows) and table_headers and table_rows:
+        points = []
+    else:
+        points = [p.strip() for p in (sr.key_points or []) if p and p.strip()]
+    if points:
+        parts.append("\n".join(f"- {p}" for p in points))
+
+    cites = [c.strip() for c in (sr.citations or []) if c and c.strip()]
+    if cites:
+        parts.append("**Sources:** " + ", ".join(f"`{c}`" for c in cites))
+
+    clean_assumptions = [a.strip() for a in (assumptions or []) if a and a.strip()]
+    if clean_assumptions:
+        parts.append(f"*Assumptions: {'; '.join(clean_assumptions)}*")
+
+    return "\n\n".join(parts)
+
 
 RESPONSE_AGENT_SYSTEM_PROMPT = """You are the Response Agent for the Telemachus Energy Intelligence system.
 
-Your job is to produce a direct, grounded, and concise answer to the user's question using ONLY the provided DATA and DOCUMENT EVIDENCE.
+Produce a direct, grounded, and concise JSON answer using ONLY the provided DATA and DOCUMENT EVIDENCE.
 
-CRITICAL FORMATTING & SYNTHESIS RULES:
-1. DECISIVE LEAD:
-   - Begin immediately with 1-2 sentences directly answering the question with specific numbers and explicit units (e.g., "10.0 mV/°C", "101.336 kWh/day", "-5.64 °C").
-   - Do NOT start with conversational filler (e.g., "Based on the comprehensive dataset analysis...", "Sure! Here is the data you requested...").
-
-2. MULTI-PART QUESTIONS & COMPARISONS:
-   - Address EACH sub-question or component requested by the user thoroughly.
-   - If asked to compare two entities or mechanisms from different sources (e.g. LM35 sensor electrical specs vs water heater thermostat reduction; or London Smart Meter dataset vs Energy Conserving Chair project):
-     * Present the facts for BOTH entities clearly and accurately based on their respective sources.
-     * Explicitly state whether a factual relationship exists. If they are independent/unrelated mechanisms (e.g., one is a sensor hardware spec and the other is a residential habit; or the smart meter dataset has no connection to the chair project), state that clearly rather than fabricating a connection or substituting unrelated measures.
-
-3. DISTRACTOR & OUT-OF-SCOPE QUESTIONS:
-   - If the user asks about an entity, metric, or geographical breakdown that does not exist in the data or documents (e.g., London borough-level energy conserving chair savings):
-     * Explicitly state that no such data exists in the provided sources.
-     * Clarify what the dataset actually tracks (e.g., household LCLid and ACORN socio-economic groups, not London boroughs or chair installations).
-     * Never hallucinate names, numbers, or substitute alternative interventions as if they answered the question.
-
-4. TECHNICAL DETAILS & LISTS:
-   - When asked to name components or list items (e.g., all components in a circuit, or three specific ways energy is wasted):
-     * Provide the complete, exhaustive list as documented in the source evidence.
-     * Explain operational roles (e.g. 555 timer IC configured as a monostable multivibrator providing a time delay before cutting power to fan/light) clearly and concisely.
-
-5. STRUCTURED PRESENTATION:
-   - For rankings, comparisons, or more than 3 data points, use a clean Markdown table or concise bulleted list.
-   - For document-backed questions, summarize key takeaways in bullet points or concise paragraphs.
-
-6. CITATIONS & GROUNDING:
-   - Cite document evidence inline using `[filename]` or `[filename, Page X]`.
-   - If retrieved document excerpts are NOT relevant to the specific user question, IGNORE THEM. Never cite irrelevant text.
-   - NEVER invent or calculate new numerical values from memory. Every number must originate from the provided context.
-
-7. EXPLICIT ASSUMPTIONS:
-   - If technical assumptions were made by the Refiner, include exactly ONE italicized line at the end:
-     *Assumptions: [concise list of assumptions used]*
-   - Do NOT create entire paragraphs or unnecessary headings explaining the obvious.
-
-8. BREVITY & TONE:
-   - Keep answers clear and professional, typically under 200-250 words unless the user explicitly requested detailed breakdown.
-   - If DATA STATUS is NO_DATA or ERROR, explain clearly what was not found without exposing internal Python traces or API error payloads.
+RULES:
+1. `lead`: Begin immediately with 1-2 sentences directly answering the question with specific numbers and explicit units. No conversational filler.
+2. Multi-part & comparisons: Address every sub-question. If comparing independent domains (e.g. smart meter data vs hardware circuit), state facts for both and clarify whether a link exists.
+3. Out-of-scope / distractor questions: Explicitly state when requested data does not exist and clarify what the dataset actually tracks. Never fabricate numbers or substitute unrelated metrics.
+4. `table`: Use for rankings, comparisons, or more than 3 data points. Put column units in headers. Do NOT repeat table rows in `key_points`.
+5. `key_points`: Use for concise bulleted takeaways, exhaustive documented component lists, or document-backed facts.
+6. `citations`: Include only document filenames (and page if shown) that actually support your answer. Ignore irrelevant excerpts.
+7. Grounding & brevity: Every number must come from the provided context. Keep text concise (under 200-250 words unless detailed breakdown is requested). If DATA STATUS is NO_DATA or ERROR, explain clearly without exposing stack traces.
 """
 
 
@@ -70,7 +116,12 @@ class ResponseAgent:
             self.client = None
             print(f"[ResponseAgent] Note: LLM client not configured ({e}). Running in resilient fallback mode.")
         self.model = model
-        self.system_prompt = RESPONSE_AGENT_SYSTEM_PROMPT
+        schema_json = json.dumps(StructuredResponse.model_json_schema())
+        self.system_prompt = (
+            RESPONSE_AGENT_SYSTEM_PROMPT
+            + "\nRespond ONLY with a valid JSON object matching this schema:\n"
+            + schema_json
+        )
 
     def synthesize(self, 
                    original_query: str, 
@@ -116,15 +167,19 @@ Please produce the final grounded answer following the formatting guidelines."""
                         system_prompt=self.system_prompt,
                         user_message=user_prompt,
                         temperature=0.1,
-                        json_mode=False,
+                        json_mode=True,
+                        timeout=RESPONSE_TIMEOUT_SECONDS,
                     )
                     api_ms = (time.perf_counter() - t_call) * 1000
                     record_tokens("response", usage)
                     if text and text.strip():
+                        sr = StructuredResponse.model_validate_json(clean_json_response(text))
+                        raw_rows = data_results.get("results", []) if data_results else []
+                        rendered = render_structured_response(sr, assumptions, data_rows=raw_rows)
                         record_step("response", f"llm_call:{m}", api_ms, status="ok", model=m, tokens=usage)
                         print(f"[ResponseAgent] tokens ({m}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
                         set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used=m)
-                        return text.strip()
+                        return rendered
                     record_step("response", f"llm_call:{m}", api_ms, status="empty", model=m, tokens=usage)
                 except Exception as e:
                     api_ms = (time.perf_counter() - t_call) * 1000

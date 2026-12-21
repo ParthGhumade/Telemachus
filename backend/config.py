@@ -17,6 +17,9 @@ GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
 GROQ_DATA_MODEL = os.getenv("GROQ_DATA_MODEL", "openai/gpt-oss-120b")
 GROQ_TIMEOUT_SECONDS = float(os.getenv("GROQ_TIMEOUT_SECONDS", "30"))
+REFINER_TIMEOUT_SECONDS = float(os.getenv("REFINER_TIMEOUT_SECONDS", "8"))
+DATA_TIMEOUT_SECONDS = float(os.getenv("DATA_TIMEOUT_SECONDS", "12"))
+RESPONSE_TIMEOUT_SECONDS = float(os.getenv("RESPONSE_TIMEOUT_SECONDS", "8"))
 
 def require_api_key():
     """Validates that a primary LLM API key (Groq or Gemini) is present."""

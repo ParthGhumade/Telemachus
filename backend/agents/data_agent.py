@@ -15,7 +15,7 @@ from pathlib import Path
 # Add backend to path so we can import modules
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm, groq_chat
-from config import DATA_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
+from config import DATA_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL, DATA_TIMEOUT_SECONDS, REFINER_TIMEOUT_SECONDS
 from database import get_connection
 from agents.utils import clean_json_response
 from agents.schema_context import build_schema_block
@@ -168,6 +168,7 @@ Ensure all referenced tables, columns, and joins are valid."""
                 user_message=repair_prompt,
                 temperature=0.0,
                 json_mode=True,
+                timeout=REFINER_TIMEOUT_SECONDS,
             )
             record_tokens("data", usage)
             repaired_plan = LLMQueryPlan.model_validate_json(clean_json_response(text))
@@ -322,6 +323,7 @@ GROUP BY day_type;"""
                     user_message=user_prompt,
                     temperature=0.0,
                     json_mode=True,
+                    timeout=DATA_TIMEOUT_SECONDS,
                 )
                 api_ms = (time.perf_counter() - t_call) * 1000
                 record_tokens("data", usage)

@@ -60,6 +60,7 @@ def groq_chat(
     temperature: float = 0.1,
     json_mode: bool = False,
     max_tokens: int = 2048,
+    timeout: float = None,
 ) -> Tuple[str, Dict[str, int]]:
     """Calls Groq Chat Completions API and returns (text, token_usage_dict)."""
     kwargs = {
@@ -73,6 +74,8 @@ def groq_chat(
     }
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
     response = client.chat.completions.create(**kwargs)
     text = response.choices[0].message.content or ""
     usage = extract_openai_usage(response)
