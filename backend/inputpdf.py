@@ -103,9 +103,10 @@ def load_documents(docs_path=None):
     return documents
 
 
-def split_documents(documents, chunk_size=500, chunk_overlap=50):
+def split_documents(documents, chunk_size=1000, chunk_overlap=150):
     """
     Splits documents into overlapping chunks using RecursiveCharacterTextSplitter.
+    Chunk size 1000 preserves component lists and structured multi-point steps.
     """
     if not documents:
         print("[RAG] No documents to split.")
@@ -124,9 +125,10 @@ def split_documents(documents, chunk_size=500, chunk_overlap=50):
     return chunks
 
 
-def create_vector_store(chunks, persist_directory=None, model_name=EMBEDDING_MODEL):
+def create_vector_store(chunks, persist_directory=None, model_name=EMBEDDING_MODEL, reset=True):
     """
     Generates embeddings and stores them in ChromaDB.
+    Cleans previous collection when reset=True to prevent duplicate chunks.
     """
     if persist_directory is None:
         persist_directory = str(CHROMA_PERSIST_DIR)
@@ -136,15 +138,31 @@ def create_vector_store(chunks, persist_directory=None, model_name=EMBEDDING_MOD
         return None
 
     from langchain_chroma import Chroma
+    import chromadb
     embedding_model = get_embedding_model(model_name)
 
-    print(f"[RAG] Creating embeddings and saving to '{persist_directory}'...")
-    vectorstore = Chroma.from_documents(
-        documents=chunks,
-        embedding=embedding_model,
-        persist_directory=persist_directory,
+    print(f"[RAG] Connecting to Chroma at '{persist_directory}'...")
+    client = chromadb.PersistentClient(path=persist_directory)
+    if reset:
+        try:
+            client.delete_collection("langchain")
+            print("[RAG] Cleaned prior Chroma collection 'langchain' to prevent duplication.")
+        except Exception:
+            pass
+
+    vectorstore = Chroma(
+        client=client,
+        collection_name="langchain",
+        embedding_function=embedding_model,
         collection_metadata={"hnsw:space": "cosine"}
     )
+
+    BATCH_SIZE = 50
+    for i in range(0, len(chunks), BATCH_SIZE):
+        batch = chunks[i:i + BATCH_SIZE]
+        vectorstore.add_documents(batch)
+        print(f"[RAG] Indexed {min(i + BATCH_SIZE, len(chunks))}/{len(chunks)} chunks...")
+
     print(f"[RAG] Vector store created and saved successfully to: {persist_directory}")
     return vectorstore
 

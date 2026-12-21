@@ -73,26 +73,31 @@ class Orchestrator:
         doc_evidence = {}
         if refiner_output.requires_docs and self.docs_agent:
             print("\n2a. Docs Agent retrieving evidence...")
-            # Retrieve across all search queries and deduplicate
+            # Retrieve across all search queries and interleave round-robin to guarantee every sub-topic is represented
             search_queries = [query]
             if refiner_output.doc_plan and refiner_output.doc_plan.search_queries:
-                search_queries = refiner_output.doc_plan.search_queries[:3]
+                search_queries = refiner_output.doc_plan.search_queries[:4]
                 
+            per_query_top = 3 if len(search_queries) > 1 else 6
+            query_buckets = []
+            for sq in search_queries:
+                ev = self.docs_agent.retrieve(sq, k=per_query_top)
+                query_buckets.append(ev.get("sources", []))
+
             combined_sources = []
             seen_texts = set()
-            for sq in search_queries:
-                ev = self.docs_agent.retrieve(sq)
-                for src in ev.get("sources", []):
-                    # Dedup by the first 100 characters of text
-                    key = src.get("text", "")[:100]
-                    if key not in seen_texts:
-                        seen_texts.add(key)
-                        combined_sources.append(src)
+            max_len = max((len(b) for b in query_buckets), default=0)
+            for idx in range(max_len):
+                for bucket in query_buckets:
+                    if idx < len(bucket):
+                        src = bucket[idx]
+                        key = src.get("text", "")[:120]
+                        if key not in seen_texts:
+                            seen_texts.add(key)
+                            combined_sources.append(src)
 
-            # Sort by relevance descending, cap at top 5
-            combined_sources.sort(key=lambda s: s.get("relevance", 0.0), reverse=True)
-            doc_evidence = {"sources": combined_sources[:5]}
-            print(f"Retrieved {len(doc_evidence.get('sources', []))} unique chunks.")
+            doc_evidence = {"sources": combined_sources[:8]}
+            print(f"Retrieved {len(doc_evidence.get('sources', []))} unique chunks across {len(search_queries)} search queries.")
         
         data_results = {}
         limitations = []

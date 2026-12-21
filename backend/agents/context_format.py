@@ -89,7 +89,7 @@ def format_docs_for_llm(doc_evidence: Dict[str, Any]) -> str:
         return "DOCUMENT EVIDENCE: None found meeting the relevance threshold."
 
     parts = [f"DOCUMENT EVIDENCE ({len(valid_sources)} relevant excerpts found):"]
-    for i, s in enumerate(valid_sources[:5]):
+    for i, s in enumerate(valid_sources[:8]):
         src_path = s.get("source", "Document")
         src_name = Path(src_path).name
         page = s.get("page")
@@ -98,9 +98,9 @@ def format_docs_for_llm(doc_evidence: Dict[str, Any]) -> str:
         rel_str = f" [Relevance: {rel:.0%}]" if rel > 0 else ""
 
         text_snippet = s.get("text", "").strip()
-        # Cap single snippet at 600 chars to avoid prompt stuffing
-        if len(text_snippet) > 600:
-            text_snippet = text_snippet[:600] + "..."
+        # Cap single snippet at 1200 chars so full 1000-char chunks are preserved intact
+        if len(text_snippet) > 1200:
+            text_snippet = text_snippet[:1200] + "..."
 
         parts.append(f"[{i+1}] `{src_name}`{page_str}{rel_str}:")
         parts.append(f"> {text_snippet}\n")

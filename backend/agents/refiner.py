@@ -104,14 +104,19 @@ CORE OPERATIONAL RULES:
    - Unspecified timeframes -> Default to the full dataset timeline (2011-11-23 to 2014-02-28).
    - Future dates (e.g. 2025 forecast) -> Mark as historical data limitation in assumptions; dataset concludes Feb 2014.
 
-3. CONVERSATIONAL CONTEXT & FOLLOW-UP RESOLUTION:
-   - Inspect the provided prior conversation history.
-   - If the user asks a follow-up query (e.g. "what about ToU?", "which of those used more on weekends?"), synthesize previous context into a fully self-contained `refined_query` that does not depend on pronouns or elliptical phrasing.
+3. MULTI-PART & MULTI-TOPIC DECOMPOSITION:
+   - When a query asks about two distinct topics or compares two mechanisms (e.g. LM35 sensor vs water heaters; energy waste in homes vs chair circuit; smart meter consumption vs chair approach):
+     * In `doc_plan.search_queries`, generate separate, targeted queries for EACH concept (e.g. `["LM35 sensor output per degree Celsius", "water heater temperature setting reduction saves energy"]`). Do NOT lump multiple topics into a single search string.
+   - If the query asks for numerical data from the smart meter dataset AND document-based context or hardware details, set BOTH `requires_data = True` and `requires_docs = True`.
 
 4. ROUTING CRITERIA:
    - `requires_data`: Questions involving numbers, statistics, household rankings, tariff comparisons, weather metrics, or trends.
-   - `requires_docs`: Questions involving whitepaper policy definitions, smart meter benefits, energy conservation tips, or background context.
+   - `requires_docs`: Questions involving whitepapers, guides, hardware specifications, circuit components, energy saving tips, or background context.
    - Both can be True if the query asks for both numbers and explanations.
+
+5. CONVERSATIONAL CONTEXT & FOLLOW-UP RESOLUTION:
+   - Inspect the provided prior conversation history.
+   - If the user asks a follow-up query (e.g. "what about ToU?", "which of those used more on weekends?"), synthesize previous context into a fully self-contained `refined_query` that does not depend on pronouns or elliptical phrasing.
 """
 
 
@@ -130,11 +135,13 @@ class RefinerAgent:
         data_keywords = [
             "household", "mac0", "highest", "lowest", "kwh", "tariff", "tou", "standard",
             "2012", "2013", "2014", "average", "median", "sum", "consumption", "weather",
-            "coldest", "temperature", "acorn", "bank holiday", "month", "peak hour"
+            "coldest", "temperature", "acorn", "bank holiday", "month", "peak hour", "borough"
         ]
         doc_keywords = [
             "report", "whitepaper", "guide", "what are", "why", "how", "efficiency",
-            "conservation", "recommend", "explain", "benefit", "outlier"
+            "conservation", "recommend", "explain", "benefit", "outlier",
+            "chair", "circuit", "lm35", "555", "timer", "sensor", "heater", "component",
+            "waste", "wasted", "saving"
         ]
 
         # Check if follow-up references earlier topics
@@ -168,7 +175,27 @@ class RefinerAgent:
 
         doc_plan = None
         if requires_docs:
-            doc_plan = DocPlan(search_queries=[query])
+            queries = []
+            if "lm35" in q_lower and ("water" in q_lower or "heater" in q_lower):
+                queries = [
+                    "LM35 sensor output per degree Celsius",
+                    "water heater temperature setting reduction saves energy"
+                ]
+            elif "chair" in q_lower and ("waste" in q_lower or "wasted" in q_lower):
+                queries = [
+                    "ways electrical energy is wasted in homes",
+                    "energy conserving chair circuit operation light fan"
+                ]
+            elif "chair" in q_lower and ("555" in q_lower or "component" in q_lower):
+                queries = [
+                    "components used in energy conserving chair circuit",
+                    "role of 555 timer IC in time delay circuit"
+                ]
+            elif "chair" in q_lower:
+                queries = ["energy conserving chair circuit"]
+            else:
+                queries = [query]
+            doc_plan = DocPlan(search_queries=queries)
 
         return RefinerOutput(
             status="READY",

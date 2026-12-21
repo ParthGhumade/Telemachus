@@ -1,11 +1,18 @@
+import json
+import logging
 import os
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+access_logger = logging.getLogger("telemachus.access")
 
 # Ensure backend and project root are in sys.path
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -29,6 +36,34 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    if request.url.path not in ("/api/health", "/health"):
+        ip = (
+            request.headers.get("cf-connecting-ip")
+            or request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            or (request.client.host if request.client else "unknown")
+        )
+        access_logger.info(
+            json.dumps(
+                {
+                    "ts": datetime.now(timezone.utc).isoformat(),
+                    "event": "http_request",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "ms": round((time.perf_counter() - start) * 1000, 2),
+                    "ip": ip,
+                    "ua": request.headers.get("user-agent", ""),
+                    "referer": request.headers.get("referer", ""),
+                }
+            )
+        )
+    return response
 
 # Lazy singleton orchestrator
 _orchestrator = None

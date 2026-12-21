@@ -1,5 +1,12 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   telemachus:
+    logging: *default-logging
     build:
       context: .
       dockerfile: Dockerfile
@@ -35,6 +42,8 @@ services:
       - ./backend/config.py:/app/backend/config.py:ro
       - ./backend/orchestrator.py:/app/backend/orchestrator.py:ro
       - ./backend/agents:/app/backend/agents:ro
+      - ./backend/dataset/docs:/app/backend/dataset/docs:ro
+      - ./backend/inputpdf.py:/app/backend/inputpdf.py:ro
       - ./backend/eval:/app/backend/eval
       - ./docker-entrypoint.sh:/app/docker-entrypoint.sh
     healthcheck:

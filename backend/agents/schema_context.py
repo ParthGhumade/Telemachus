@@ -22,8 +22,12 @@ DATASET FACTS & BOUNDARIES:
 - Tariffs: 'Std' (Standard flat-rate tariff) vs 'ToU' (Time of Use dynamic tariff).
 - Socio-economic ACORN groups: 'Affluent', 'Comfortable', 'Adversity' (Exclude invalid labels 'ACORN-' or 'ACORN-U').
 - Documentation:
+  * JETIR1405001.pdf: Research paper "Energy Conserving Chair" (Ashvin M. Maheshwari, JETIR). Covers hardware circuit using 555 timer IC (monostable multivibrator), LM35 heat sensor (10mV/°C), LM324 comparator, Darlington IC, 6V DC relays, LDR sensor, automated power cutoff for tube lights and fans.
+  * energy.txt: Domestic energy conservation guide. Covers household energy waste (lights in unoccupied rooms, computers without sleep mode, incandescent bulb heat waste), water heater setting reduction from 60°C to 50°C saving >18% energy, appliance efficiency.
   * energy_efficiency_whitepaper.txt: Energy efficiency whitepapers, UK residential peak hours, outlier definitions.
   * energy_efficiency_and_smart_meter_guide.txt: Smart meter rollout, consumer guidance, conservation measures.
+- CRITICAL BOUNDARY SEPARATION:
+  * The Kaggle London Smart Meter dataset and the Energy Conserving Chair project are entirely independent sources with NO factual or experimental connection. There is no London borough data for chair installations.
 """
 
 COLUMN_GLOSSARY = {
@@ -172,12 +176,17 @@ def build_catalog_block() -> str:
   * Weather: Daily and hourly London temperature (°C), wind, humidity, weather summaries
   * Bank Holidays: UK official bank holiday calendar
 - Documentation Available:
+  * JETIR1405001.pdf: Research paper on "Energy Conserving Chair" circuit (Ashvin Maheshwari, JETIR). Documents 555 timer IC (monostable multivibrator delay), LM35 heat sensor (10mV/°C sensitivity), LM324, Darlington IC, 6V DC relays, LDR, automatic shutoff of lights and fans.
+  * energy.txt: Domestic energy waste sources (lights in unoccupied rooms, computers without sleep mode, incandescent heat waste), water heater setting reduction from 60°C to 50°C saving >18% energy.
   * energy_efficiency_whitepaper.txt: Peak hours definitions, residential trends, outlier detection.
   * energy_efficiency_and_smart_meter_guide.txt: Consumer advice, smart meter benefits, energy conservation tips.
+- SOURCE INDEPENDENCE & BOUNDARIES:
+  * The London Smart Meter dataset and the Energy Conserving Chair project are completely separate with NO factual connection.
+  * The dataset tracks London households by LCLid and ACORN group, NOT by geographic London boroughs or chair installations.
 
 ROUTING CRITERIA:
 - `requires_data = True`: Quantitative questions, household rankings, tariff comparisons, weather correlation, consumption statistics.
-- `requires_docs = True`: Explanations, whitepaper policies, definitions (e.g. outlier policy), energy conservation recommendations.
+- `requires_docs = True`: Explanations, circuit hardware details, whitepaper policies, definitions, energy conservation recommendations.
 - Both can be True if the query asks for both numbers and explanations.
 """
 

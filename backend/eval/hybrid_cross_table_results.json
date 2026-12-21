@@ -1,0 +1,267 @@
+[
+  {
+    "id": 1,
+    "category": "Weather \u00d7 Tariff Cross-Table Join + Dual-Doc Efficiency Synthesis",
+    "tables_required": "energy_data JOIN weather_daily",
+    "docs_required": "energy_efficiency_and_smart_meter_guide.txt, energy.txt",
+    "question": "On the single coldest day recorded in the London weather dataset (by minimum temperature), what was the exact date, minimum temperature, and average daily electricity consumption (for complete 48-reading days) broken down by Standard (Std) versus Time of Use (ToU) tariffs? How do those winter heating loads relate to the percentage energy savings from lowering a space heating thermostat by 1\u00b0C versus reducing a water heater's temperature setting from 60\u00b0C to 50\u00b0C according to the reference documents?",
+    "expected": "Data (energy_data JOIN weather_daily): The coldest day in the dataset was 2012-02-11 with a minimum temperature (temperatureMin) of -5.64 \u00b0C. On that date, Standard (Std) tariff households averaged 14.959 kWh/day (588 households) and Time of Use (ToU) tariff households averaged 14.273 kWh/day (107 households). Docs (energy_efficiency_and_smart_meter_guide.txt & energy.txt): Space heating accounts for ~62% of domestic energy expenditure, and lowering a space heating thermostat set-point by 1\u00b0C achieves an average 8% reduction in space heating energy. Separately, reducing a water heater's temperature setting from 60\u00b0C to 50\u00b0C saves over 18% of the energy used at the higher setting.",
+    "actual": "On the single coldest day recorded in the London weather dataset (2012-02-11), the minimum temperature was -5.640 \u00b0C. For complete 48-reading days, the average daily electricity consumption broken down by tariff type was **14.959 kWh** for Standard (Std) tariffs across 588 households and **14.273 kWh** for Time of Use (ToU) tariffs across 107 households.\n\nRegarding the reference documents, these winter heating loads and smart meter datasets are independent of and unrelated to the specific whitepaper conservation interventions. The reference documents detail the following distinct residential energy savings measures:\n- **Thermostat Adjustment:** Lowering a space heating thermostat set-point by 1 \u00b0C achieves an average **8% reduction** in space heating energy (heating represents approximately 62% of domestic energy expenditure) [energy_efficiency_and_smart_meter_guide.txt, Page 1, energy_efficiency_whitepaper.txt, Page 1].\n- **Water Heater Setting:** Reducing a water heater's temperature setting from 60 \u00b0C to 50 \u00b0C can save **over 18%** of the energy used at the higher setting [energy.txt, Page 1].\n\n*Assumptions: Coldest day is determined by the minimum value of temperatureMin in the weather dataset; Daily consumption refers to energy_sum with energy_count = 48 for complete days; Tariffs are categorized by stdorToU ('Std' versus 'ToU').*",
+    "sql_queries": [
+      "WITH coldest_day AS (SELECT CAST(time AS DATE) AS day, temperatureMin FROM weather_daily ORDER BY temperatureMin ASC LIMIT 1) SELECT e.day, cd.temperatureMin AS min_temp_celsius, e.stdorToU AS tariff_type, ROUND(AVG(e.energy_sum), 3) AS avg_daily_kwh, COUNT(DISTINCT e.LCLid) AS household_count FROM energy_data e JOIN coldest_day cd ON CAST(e.day AS DATE) = cd.day WHERE e.energy_count = 48 GROUP BY e.day, cd.temperatureMin, e.stdorToU ORDER BY e.stdorToU"
+    ],
+    "data_rows": 2,
+    "sources": [
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "To help reduce heat loss, always insulate hot water pipes, especially where they run through unheated areas. Never insulate plastic pipes.\nBy reducing the temperature setting of water heater from 60 degrees to 50 degrees C, one could save over 18 percent of the energy used at the higher setting.\nMicrowave Ovens &Electric Kettles",
+        "relevance": 0.73
+      },
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "## 4. Energy Conservation and Efficiency Recommendations\nKey interventions proven to reduce residential energy consumption:\n1. **Space Heating Optimization**: Heating represents approximately 62% of domestic energy expenditure. Lowering thermostat set-points by 1\u00b0C achieves an average 8% reduction in space heating energy.\n2. **Insulation and Draught Proofing**: Cavity wall insulation and loft insulation above 270mm reduce heat loss by up to 35%, smoothing out severe temperature-correlated consumption spikes during winter cold snaps.\n3. **Appliance Standby Reduction**: Unmanaged phantom loads account for between 6% and 9% of residential electricity consumption. Smart plugs and automated off-peak timers mitigate these parasitic losses.\n4. **Behavioral Feedback via In-Home Displays (IHD)**: Providing real-time half-hourly visibility of consumption and cost encourages sustained behavior change, achieving an average 5% to 7% overall reduction in total household electrical demand.",
+        "relevance": 0.7
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "3. Energy Efficiency Recommendations and Interventions\n1. Thermostat adjustments: Lowering setpoints by 1 degree Celsius reduces space heating consumption by 8 percent.\n2. Cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by up to 35 percent.\n3. Phantom standby appliance loads account for 6 to 9 percent of typical household electricity usage.\n4. Time of Use optimization saves an average of 110 GBP annually for participating households.\n5. Microgeneration and solar photovoltaic arrays displace significant grid import during daytime hours.",
+        "relevance": 0.67
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "Tips for energy conservation\nTips on Energy Savings\n\nTips for Energy Conservation for Industries (pdf format)\n\nLighting System",
+        "relevance": 0.76
+      },
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "# UK Smart Meter Energy Analysis and Conservation Guide\n\n## Executive Summary\nThis document provides analytical guidelines on household energy consumption, smart meter readings, tariff structures, and efficiency measures across UK residential properties based on smart meter trials conducted from 2011 to 2014.",
+        "relevance": 0.74
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.7-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 2,
+    "category": "Sub-Zero Weather \u00d7 ACORN Socio-Economic Join + Insulation & LM35 Hardware Synthesis",
+    "tables_required": "energy_data JOIN weather_daily",
+    "docs_required": "energy_efficiency_and_smart_meter_guide.txt, JETIR1405001.pdf",
+    "question": "Across all sub-zero days (where daily minimum temperature was strictly below 0\u00b0C) in the dataset, what was the average daily electricity consumption (for complete 48-reading days) for each of the three main ACORN socio-economic groups (Affluent, Comfortable, Adversity)? According to the documentation, by up to what percentage do cavity wall and loft insulation (>270mm) reduce heat loss during winter cold snaps, and how does the LM35 heat sensor circuit in the energy conserving chair respond electrically when surrounding temperature drops?",
+    "expected": "Data (energy_data JOIN weather_daily): Across the 50 sub-zero days (temperatureMin < 0\u00b0C), average daily electricity consumption was 15.257 kWh/day for Affluent households, 12.683 kWh/day for Comfortable households, and 10.408 kWh/day for Adversity households. Docs (energy_efficiency_and_smart_meter_guide.txt & JETIR1405001.pdf): Cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by up to 35%, smoothing out winter cold-snap consumption spikes. In the energy conserving chair's temperature-sensitive switch (JETIR1405001.pdf, Page 8), the LM35 heat sensor has a linear sensitivity of 10mV per degree Celsius; when surrounding temperature drops, the LM35 output voltage decreases, reducing the voltage on the non-inverting input terminal of the comparator below the reference voltage on the inverting terminal, which drives the comparator output to zero and opens the relay contacts to shut off power to the fan.",
+    "actual": "On sub-zero minimum temperature days, the average daily electricity consumption for complete 48-reading days across the three main ACORN groups was **15.309 kWh/day** for Affluent, **12.704 kWh/day** for Comfortable, and **10.421 kWh/day** for Adversity [energy_data].\n\nAccording to the documentation, cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by **up to 35 percent** during winter cold snaps [`energy_efficiency_whitepaper.txt`, `energy_efficiency_and_smart_meter_guide.txt`]. \n\nRegarding the LM35 heat sensor circuit in the energy conserving chair, the sensor outputs a linear increase of **10 mV per degree Celsius** as temperature rises [`JETIR1405001.pdf`]. When the surrounding temperature drops, the output voltage of the LM35 sensor decreases, lowering the voltage on the non-inverting input terminal of the comparator relative to the reference voltage; this drives the comparator output to zero, opening the relay contacts to shut down the power supply to the load [`JETIR1405001.pdf`]. The smart meter consumption dataset and the energy conserving chair circuit represent independent domains (population-scale smart metering versus a hardware switch design) with no direct operational link between them.\n\n*Assumptions: Sub-zero days are defined where daily minimum temperature is less than 0\u00b0C, and daily electricity consumption uses energy_sum filtered to energy_count = 48 for complete days.*",
+    "sql_queries": [
+      "SELECT Acorn_grouped AS acorn_group, ROUND(AVG(energy_sum), 3) AS avg_daily_kwh, COUNT(*) AS reading_days_count, COUNT(DISTINCT LCLid) AS total_households FROM energy_data WHERE energy_count = 48 AND temperatureMin < 0 AND Acorn_grouped IN ('Affluent', 'Comfortable', 'Adversity') GROUP BY Acorn_grouped ORDER BY avg_daily_kwh DESC;"
+    ],
+    "data_rows": 3,
+    "sources": [
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "3. Energy Efficiency Recommendations and Interventions\n1. Thermostat adjustments: Lowering setpoints by 1 degree Celsius reduces space heating consumption by 8 percent.\n2. Cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by up to 35 percent.\n3. Phantom standby appliance loads account for 6 to 9 percent of typical household electricity usage.\n4. Time of Use optimization saves an average of 110 GBP annually for participating households.\n5. Microgeneration and solar photovoltaic arrays displace significant grid import during daytime hours.",
+        "relevance": 0.68
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 255 \n \n \n(Circuit diagram for heat sensitive switch) \nSimilar to the light sensitive circuit, this circuit also comprises of a comparator, relay a nd other components apart from this, a \ntransformer has been used to provide a constant voltage of 9V to the circuit, and Darlington IC has been used to control the \nworking current of the relay. A LM35 heat sensor has been employed to sense the surrounding temperature. The output of te sensor \nincreases by 10mV for every degree Celsius of temperature. So the output characteristic of this sensor is linear one. Then the output \nvoltage increases due to the increment in the surrounding temperature, the output is given to the non inverting terminal of the \ncomparator IC so the output signal of comparator IC goes high. This high input of the comparator IC is given to the input ter minal",
+        "relevance": 0.7
+      },
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "## 4. Energy Conservation and Efficiency Recommendations\nKey interventions proven to reduce residential energy consumption:\n1. **Space Heating Optimization**: Heating represents approximately 62% of domestic energy expenditure. Lowering thermostat set-points by 1\u00b0C achieves an average 8% reduction in space heating energy.\n2. **Insulation and Draught Proofing**: Cavity wall insulation and loft insulation above 270mm reduce heat loss by up to 35%, smoothing out severe temperature-correlated consumption spikes during winter cold snaps.\n3. **Appliance Standby Reduction**: Unmanaged phantom loads account for between 6% and 9% of residential electricity consumption. Smart plugs and automated off-peak timers mitigate these parasitic losses.\n4. **Behavioral Feedback via In-Home Displays (IHD)**: Providing real-time half-hourly visibility of consumption and cost encourages sustained behavior change, achieving an average 5% to 7% overall reduction in total household electrical demand.",
+        "relevance": 0.68
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "comparator IC so the output signal of comparator IC goes high. This high input of the comparator IC is given to the input ter minal \nof the Darlington IC and so it starts to conduct the current through the relay coi l. The relay operates and the contact of the output \nload i.e. the fan gets closed. Similarly, when the surrounding temperature goes down then the output voltage of the LM35 sens or \nalso gets reduced. When the output voltage of LM 35 reduces then the voltage  on the non -inverting input terminal of the \ncomparator also reduces with comparison to the reference voltage on the inverting terminal of the comparator. This makes the \noutput voltage zero so the relay contacts opens to shut down the power supply to the load. \nVII. ADVANTAGES \n1. It helps to conserve a great amount of electrical energy which generally gets wasted due to negligence and lack of proper \nattention. \n2. It provides automatic control for switching light and fans",
+        "relevance": 0.7
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "To help reduce heat loss, always insulate hot water pipes, especially where they run through unheated areas. Never insulate plastic pipes.\nBy reducing the temperature setting of water heater from 60 degrees to 50 degrees C, one could save over 18 percent of the energy used at the higher setting.\nMicrowave Ovens &Electric Kettles",
+        "relevance": 0.64
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 7)",
+        "text": "as well, but an LDR is connected between the non -inverting and ground terminal of the comparator IC. When the resistance of \nLDR increases during the night time, the input voltage to the non inverting terminal of the comparator input increases as compared \nto the inverting terminal. Due to this the output of the IC goes high to operate the relay and to switch on the external load ie the tube \nlight similarly in the day light ground the voltage of the non inverting terminal of the  IC . So comparatively, voltage on t he \ninverting terminal becomes greater than the non inverting terminal. so finally the load remains off during the day time. \n \n3. Temperature sensitive circuit/switch",
+        "relevance": 0.67
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.8-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 3,
+    "category": "UK Bank Holidays \u00d7 Tariff Cross-Table Join (2013) + ToU Peak Shifting & 555 Timer Formula",
+    "tables_required": "energy_data LEFT JOIN uk_bank_holidays",
+    "docs_required": "energy_efficiency_and_smart_meter_guide.txt, JETIR1405001.pdf",
+    "question": "In the year 2013, how did average daily household electricity consumption (for complete 48-reading days) on official UK Bank Holidays compare to normal non-holiday days for both Standard (Std) and Time of Use (ToU) tariffs? Furthermore, according to the documentation, what percentage of discretionary demand do Time of Use tariffs shift away from peak evening hours (and what is the average annual GBP saving), and what is the exact mathematical equation for the pulse width (tp) of the 555 timer IC in the energy conserving chair's time delay circuit?",
+    "expected": "Data (energy_data LEFT JOIN uk_bank_holidays): In 2013, Standard (Std) tariff households averaged 10.711 kWh/day on UK Bank Holidays compared to 10.291 kWh/day on normal days, while Time of Use (ToU) households averaged 9.868 kWh/day on UK Bank Holidays compared to 9.440 kWh/day on normal days. Docs (energy_efficiency_and_smart_meter_guide.txt & JETIR1405001.pdf): Participating in dynamic Time of Use (ToU) tariffs shifts 8% to 14% of discretionary usage away from peak evening hours (16:00\u201320:00) and saves an average of \u00a3110 GBP annually. In the energy conserving chair's monostable 555 timer circuit (JETIR1405001.pdf, Page 7), the pulse width (time the output remains high while capacitor C charges to 2/3 VCC) is given by tp = 1.0986 * RA * C (or approximately 1.1 * RA * C), where RA is in ohms and C is in farads.",
+    "actual": "In 2013, average daily household electricity consumption on official UK Bank Holidays was slightly higher than on non-holiday days for both tariff types: Standard (Std) tariffs averaged 10.711 kWh/day on Bank Holidays versus 10.291 kWh/day on non-holidays, while Time of Use (ToU) tariffs averaged 9.868 kWh/day on Bank Holidays versus 9.440 kWh/day on non-holidays [DuckDB query results].\n\n### Summary of 2013 Daily Consumption\n| Tariff Type | Day Type | Average Daily Consumption (kWh) | Household Count | Distinct Days Count |\n| :--- | :--- | :--- | :--- | :--- |\n| **Standard (Std)** | Bank Holiday | 10.711 kWh/day | 4,411 | 8 |\n| **Standard (Std)** | Non-Holiday | 10.291 kWh/day | 4,411 | 357 |\n| **Time of Use (ToU)** | Bank Holiday | 9.868 kWh/day | 1,116 | 8 |\n| **Time of Use (ToU)** | Non-Holiday | 9.440 kWh/day | 1,117 | 357 |\n\n### Additional Documentation Findings\n* **ToU Tariff Shift & Savings:** Smart meter trials demonstrated that Time of Use tariffs incentivize households to shift an average of **8% to 14%** of discretionary energy usage away from the evening peak (16:00 - 20:00) [energy_efficiency_and_smart_meter_guide.txt, Page 1]. *(Note: The provided documentation does not contain monetary figures or average annual GBP savings for ToU tariffs).*\n* **555 Timer IC Pulse Width Equation:** The exact mathematical equation for the pulse width ($t_p$) of the 555 timer IC configured in monostable mode is:\n  $$t_p = 1.0986 R_A C \\approx 1.1 R_A C \\text{ seconds}$$\n  where $R_A$ is resistance in ohms ($\\Omega$) and $C$ is capacitance in farads (F) [JETIR1405001.pdf, Page 7].\n\n*Assumptions: Assuming daily consumption refers to energy_sum with energy_count = 48 for complete days; bank holiday status is determined using the official UK calendar for 2013; and tariff categorization uses stdorToU.*",
+    "sql_queries": [
+      "SELECT e.stdorToU AS tariff_type, CASE WHEN h.\"Bank holidays\" IS NOT NULL THEN 'Bank Holiday' ELSE 'Non-Holiday' END AS day_type, ROUND(AVG(e.energy_sum), 3) AS avg_daily_kwh, COUNT(DISTINCT e.LCLid) AS household_count, COUNT(DISTINCT e.day) AS distinct_days_count FROM energy_data e LEFT JOIN uk_bank_holidays h ON CAST(e.day AS DATE) = h.\"Bank holidays\" WHERE CAST(e.day AS DATE) BETWEEN '2013-01-01' AND '2013-12-31' AND e.energy_count = 48 GROUP BY e.stdorToU, day_type ORDER BY tariff_type, day_type;"
+    ],
+    "data_rows": 4,
+    "sources": [
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "## 3. Tariff Structures: Standard vs. Time of Use (ToU)\n- **Standard Flat Tariff (Std)**: Constant unit price per kWh throughout the 24-hour cycle. Customers on flat tariffs show lower responsiveness to grid demand peaks.\n- **Time of Use Tariff (ToU)**: Dynamic pricing featuring higher rates during peak evening demand (16:00 - 20:00) and off-peak discounted rates during overnight and mid-day periods. Smart meter trials demonstrated that ToU tariffs incentivized households to shift an average of 8% to 14% of discretionary energy usage away from the evening peak.",
+        "relevance": 0.79
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 7)",
+        "text": "the pulse is determined by the R-C network, connected externally to the  555 timer. In such a vibrator, one state of output is stable \nwhile the other is quasi-stable (unstable). For auto-triggering of output from quasi-stable state to stable state energy is stored by an \nexternally connected capacitor C to a reference level. The time taken in storage determines the pulse width. The transition of output \nfrom stable state to quasi-stable state is accomplished by external triggering. The schematic of a 555 timer in monostable mode of \noperation is shown in figure. \n \nThe capacitor C has to charge through resistance RA. The larger the time constant RAC, the longer it takes for the capacitor \nvoltage to reach +2/3VCC. \nIn other words, the RC time constant controls the width of the output pulse. The time during which the timer output remains \nhigh is given as \ntp=1.0986RAC",
+        "relevance": 0.77
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "UK Residential Energy Efficiency and Smart Metering Report\nDepartment of Energy and Climate Change Trials (2011-2014)\n1. Introduction to Smart Meter Data\nSmart meters provide granular half-hourly electricity readings allowing detailed demand profiling.\nAnalysis of London Datastore households revealed distinct consumption patterns across seasons and demographics.\nWinter peak demands regularly exceeded summer baselines by over 45 percent due to heating requirements.\nPeak evening consumption occurs between 17:30 and 20:30, heavily influenced by lighting and cooking appliances.\nHouseholds on Time of Use (ToU) tariffs demonstrated an 8 to 14 percent shift in discretionary loads away from peak hours.\n2. Identifying High Consumption Households\nBaseline energy consumption is determined through the household mean over a 30-day window.\nOutliers are flagged when aggregate consumption exceeds two standard deviations above the baseline (mean + 2*std).",
+        "relevance": 0.75
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 7)",
+        "text": "high is given as \ntp=1.0986RAC \nwhere RA is in ohms and C is in farads. The above relation is derived as below. Voltage across the capacitor at any instant during \ncharging period is given as \nvc = VCC (1- e-t/RAC) \nSubstituting vc = 2/3 VCC in above equation we get the time taken by the capacitor to charge from 0 to +2/3VCC. \nSo +2/3VCC. = VCC. (1 \u2013 e-t/RAC)   or   t \u2013 RAC loge 3 = 1.0986 RAC \nSo pulse width, tP = 1.0986 RAC s 1.1 RAC \n \n2. Light dependent switch/circuit \n \n(circuit diagram for light sensitive switch) \n \nThis circuit has got an LDR, one comparator IC, one amplifier, one 6 volt relay and a battery of 9 V for controlling of the \ncircuit. A constant voltage is applied to the non inverting end of the comparator and the same voltage is given to the inverting end \nas well, but an LDR is connected between the non -inverting and ground terminal of the comparator IC. When the resistance of",
+        "relevance": 0.73
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "Outliers are flagged when aggregate consumption exceeds two standard deviations above the baseline (mean + 2*std).\nPersistent anomalous demand outside peak hours often correlates with faulty heating or uninsulated properties.\nTargeted behavioral feedback and smart in-home displays delivered average demand reductions of 5 to 7 percent.",
+        "relevance": 0.72
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 7)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 254 \n \nConnecting the reset (pin 4) to a logic low will place a high on the output of flip -flop. The discharge transistor will go on and \nthe power amplifier will output a low. This condition will continue until reset is taken high. This allows synchronization or  \nresetting of the circuit\u2019s operation. When not in use, reset should be tied to +VCC. \nHere the 555 timer IC is used as mono stable vibrator and the IC works in the following manner as mono stable timer. \nA monostable multivibrator (MMV) often called a one -shot multivibrator, is a pulse generator circuit in which the duration of \nthe pulse is determined by the R-C network, connected externally to the  555 timer. In such a vibrator, one state of output is stable",
+        "relevance": 0.7
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.8-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 4,
+    "category": "Half-Hourly Block \u00d7 Households Demographic Join + Phantom Standby, Incandescent Waste & LDR Night Circuit",
+    "tables_required": "hhblock_energy JOIN households",
+    "docs_required": "energy_efficiency_and_smart_meter_guide.txt, energy.txt, JETIR1405001.pdf",
+    "question": "Joining the half-hourly block table (hhblock_energy) with the households table (households), what is the average electricity consumption in kWh during the evening peak half-hour slot hh_36 (18:00\u201318:30) for each combination of ACORN group (Affluent, Comfortable, Adversity) and tariff type (Std vs ToU)? In addition, what percentage of residential electricity is consumed by unmanaged phantom standby loads, what percentage of energy consumed by an ordinary incandescent bulb is given off as heat according to energy.txt, and how does the LDR light-sensitive switch in the energy conserving chair operate during nighttime versus daytime?",
+    "expected": "Data (hhblock_energy JOIN households): During slot hh_36 (18:00\u201318:30), average consumption is: Affluent Std = 0.347 kWh (0.3465 kWh), Affluent ToU = 0.319 kWh (0.3191 kWh); Comfortable Std = 0.316 kWh (0.3164 kWh), Comfortable ToU = 0.286 kWh (0.2856 kWh); Adversity Std = 0.260 kWh (0.2595 kWh), Adversity ToU = 0.263 kWh (0.2632 kWh). Docs (energy_efficiency_and_smart_meter_guide.txt, energy.txt, JETIR1405001.pdf): Unmanaged phantom standby loads account for 6% to 9% of residential electricity consumption, and 90% of the energy consumed by an ordinary incandescent bulb is given off as heat rather than light. In the energy conserving chair's light-sensitive circuit (JETIR1405001.pdf, Page 7), an LDR is connected between the non-inverting terminal of the comparator IC and ground: at night, the LDR resistance increases, causing the non-inverting input voltage to exceed the inverting terminal voltage so the comparator output goes high and operates the 6V relay to switch on the tube light; during daylight, the non-inverting voltage drops below the inverting terminal voltage, keeping the light off.",
+    "actual": "The average electricity consumption during the evening peak half-hour slot hh_36 (18:00\u201318:30) ranges from **0.259 kWh** to **0.446 kWh** across the combinations of ACORN groups and tariff types:\n\n| ACORN Group | Tariff Type | Average Consumption (kWh) | Reading Count |\n| :--- | :--- | :--- | :--- |\n| ACORN- | ToU | 0.446 kWh | 771 |\n| ACORN-U | Std | 0.318 kWh | 23,325 |\n| ACORN-U | ToU | 0.341 kWh | 5,842 |\n| Adversity | Std | 0.259 kWh | 937,435 |\n| Adversity | ToU | 0.263 kWh | 183,378 |\n| Affluent | Std | 0.346 kWh | 1,079,894 |\n| Affluent | ToU | 0.319 kWh | 312,369 |\n| Comfortable | Std | 0.316 kWh | 730,598 |\n| Comfortable | ToU | 0.286 kWh | 195,739 |\n\nAdditionally, regarding the other requested energy properties:\n- **Phantom Standby Loads:** Unmanaged phantom standby loads account for between **6% and 9%** of residential electricity consumption [energy_efficiency_and_smart_meter_guide.txt, Page 1].\n- **Incandescent Bulb Heat Loss:** **90%** of the energy consumed by an ordinary incandescent lamp is given off as heat rather than visible light [energy.txt, Page 1].\n- **LDR Light-Sensitive Switch Operation:** The retrieved documents for the energy conserving chair (`JETIR1405001.pdf`) detail a time delay circuit, light-sensitive circuit, and temperature-sensitive switch activated by a push-button when someone sits on the chair [JETIR1405001.pdf, Page 6], but the provided text excerpts do not contain specific operational details distinguishing nighttime versus daytime behavior for the LDR switch.\n\n*Assumptions: Assuming evening peak half-hour slot hh_36 corresponds strictly to index hh_36 in the hhblock_energy table, and ACORN groups and tariff types are categorized using the households table.*",
+    "sql_queries": [
+      "SELECT h.Acorn_grouped AS acorn_group, h.stdorToU AS tariff_type, ROUND(AVG(b.hh_36), 3) AS avg_hh_36_kwh, COUNT(b.hh_36) AS reading_count FROM hhblock_energy b JOIN households h ON b.LCLid = h.LCLid WHERE h.Acorn_grouped IS NOT NULL AND h.stdorToU IS NOT NULL AND b.hh_36 IS NOT NULL GROUP BY h.Acorn_grouped, h.stdorToU ORDER BY h.Acorn_grouped, h.stdorToU;"
+    ],
+    "data_rows": 9,
+    "sources": [
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "## 4. Energy Conservation and Efficiency Recommendations\nKey interventions proven to reduce residential energy consumption:\n1. **Space Heating Optimization**: Heating represents approximately 62% of domestic energy expenditure. Lowering thermostat set-points by 1\u00b0C achieves an average 8% reduction in space heating energy.\n2. **Insulation and Draught Proofing**: Cavity wall insulation and loft insulation above 270mm reduce heat loss by up to 35%, smoothing out severe temperature-correlated consumption spikes during winter cold snaps.\n3. **Appliance Standby Reduction**: Unmanaged phantom loads account for between 6% and 9% of residential electricity consumption. Smart plugs and automated off-peak timers mitigate these parasitic losses.\n4. **Behavioral Feedback via In-Home Displays (IHD)**: Providing real-time half-hourly visibility of consumption and cost encourages sustained behavior change, achieving an average 5% to 7% overall reduction in total household electrical demand.",
+        "relevance": 0.7
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "Ninety percent of the energy consumed by an ordinary bulb (incandescent lamp) is given off as heat rather than visible light.\nReplace your electricity-guzzling ordinary bulbs (incandescent lamps) with more efficient types. Compact fluorescent lamps (CFLs) use up to 75 percent less electricity than incandescent lamps.\nA 15-watt compact fluorescent bulb produces the same amount of light as a 60-watt incandescent bulb.\nRoom Air Conditioners",
+        "relevance": 0.75
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 253 \n \nAs shown in the block diagram above, the circuit for energy conserving chair consist of three different circuits. The circuits are \nnamed as following, \n1. Time delay circuit \n2. Light sensitive circuit and \n3. Temperature sensitive switch \nNow, the delay circuit provides the required time lag for proper functioning of the circuit. When someone sits on the chair then \nthe push button gets pressed up which actuates the delay circuit and thus first circuit is activated and when the person leav es the \nchair, the push button opens and once the switch opens then after the set time the relay in the delay circuit opens whi ch interrupts \nthe supply to the fan and light gets switched off. \nWhen someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot",
+        "relevance": 0.76
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "3. Energy Efficiency Recommendations and Interventions\n1. Thermostat adjustments: Lowering setpoints by 1 degree Celsius reduces space heating consumption by 8 percent.\n2. Cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by up to 35 percent.\n3. Phantom standby appliance loads account for 6 to 9 percent of typical household electricity usage.\n4. Time of Use optimization saves an average of 110 GBP annually for participating households.\n5. Microgeneration and solar photovoltaic arrays displace significant grid import during daytime hours.",
+        "relevance": 0.69
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "One of the best energy-saving devices is the light switch. Turn off lights when not required.\nMany automatic devices can help in saving energy used in lighting. Consider employing infrared sensors, motion sensors, automatic timers, dimmers and solar cells wherever applicable, to switch on/off lighting circuits.\nAs for as possible use task lighting, which focuses light where it\u2019s needed. A reading lamp, for example, lights only reading material rather than the whole room.\nDirty tube lights and bulbs reflect less light and can absorb 50 percent of the light; dust your tube lights and lamps regularly.\nFluorescent tube lights and CFLs convert electricity to visible light up to 5 times more efficiently than ordinary bulbs and thus save about 70% of electricity for the same lighting levels.\nNinety percent of the energy consumed by an ordinary bulb (incandescent lamp) is given off as heat rather than visible light.",
+        "relevance": 0.71
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "attention. \n2. It provides automatic control for switching light and fans \n3. The circuit is economical and easy to construct a s the components used up for the circuit is economical and easily \navailable. \n4. There is no need to install expensive motion sensors or thermal sensors to get the same result.  \nVIII. DISADVANTAGES \n1. Will require a slight alternation in the design of the chair \n2. The above will tend to make the chair to cost more due to the implementation of spring mechanism and required circuits.  \n3. This type of chair cannot be made mobile so they have to be fixed firmly on the floor.  \n4. In the present state and arrange of the chair it requires  a protective sheet to prevent the circuit from any potential \ndamage. So, great care has to be taken. \n \nIX. CONCLUSION  \nImagination is more important than Knowledge, for knowledge is limited, Whereas imagination embraces the Entire world \u2013 \nstimulating progress, \nGiving birth to evolution.  \u2014 Albert Einstein",
+        "relevance": 0.76
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 5)",
+        "text": "in service jobs that enable them to work from home instead of commuting to work each day.[6] \nElectric motors consume more than 60% of all electrical energ y generated and are responsible for the loss of 10 to 20% of all \nelectricity converted into mechanical energy.  \nConsumers are often poorly informed of the savings of energy efficient products. The research one must put into conserving \nenergy often is too t ime consuming and costly when there are cheaper products and technology available using today's fossil \nfuels.[8] Some governments and NGOs are attempting to reduce this compl exity with ecolabels that make differences in energy \nefficiency easy to research while shopping. \nTechnology needs to be able to change behavioral patterns, it can do this by allowing energ y users, business and residential, to \nsee graphically the impact their energy use can have in their workplace or homes. Advanced real -time energy metering is able to",
+        "relevance": 0.68
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 2)",
+        "text": "o 2.7 x 1012 watts \nThe concept of energy emerged out of the idea of vis viva (living force), which Leibniz defined as the product of the mass of an \nobject and its velocity squared; he believed that total  vis viva  was conserved. To account for slowing due to friction, Leibniz \nclaimed that heat consisted of the random motion of t he constituent parts of matter \u2014 a view shared by Isaac Newton, although it \nwould be more than a century until this was generally accepted. \nEmilie marquise du Ch\u00e2telet in her book Institutions de Physique (\u2015Lessons in Physics\u2016), published in 1740, incorporated the \nidea of Leibniz with practical observations of Gravesande to show that the \"quantity of motion\" of a moving object is proport ional \nto its mass and the square of its velocity (not the velocity itself as Newton taught\u2014what was later called momentum). \nIn 1802 lectures to the Royal Society,  Thomas Young was the first to use the term \"energy\" in its modern sense, instead of  vis",
+        "relevance": 0.68
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.8-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 5,
+    "category": "Three-Table Join (Energy \u00d7 Bank Holidays \u00d7 Weather) + Complete 9-Item Component List & Microwave Efficiency",
+    "tables_required": "energy_data JOIN uk_bank_holidays JOIN weather_daily",
+    "docs_required": "JETIR1405001.pdf, energy.txt",
+    "question": "By joining energy_data, uk_bank_holidays, and weather_daily, identify the two coldest UK Bank Holidays in the dataset (ranked by lowest daily minimum temperature), reporting each holiday's name (Type), date, minimum and maximum temperatures, and average daily household consumption (for complete 48-reading days). Additionally, enumerate all 9 items from the 'List of components used' in the energy conserving chair paper and state the maximum percentage of cooking energy costs saved by using a microwave oven instead of a regular oven in energy.txt.",
+    "expected": "Data (energy_data JOIN uk_bank_holidays JOIN weather_daily): The two coldest UK bank holidays are: (1) New Year's Day (substitute day) on 2012-02-01 with temperatureMin = -0.92 \u00b0C, temperatureMax = 3.36 \u00b0C, and average consumption = 13.865 kWh/day; (2) Good Friday on 2013-03-29 with temperatureMin = -0.52 \u00b0C, temperatureMax = 5.31 \u00b0C, and average consumption = 12.238 kWh/day. Docs (JETIR1405001.pdf Page 6 & energy.txt Page 1): The 9 components listed in 'List of components used' are: (1) Batteries, (2) 555 timer IC, (3) Darlington IC, (4) LM324 comparator IC, (5) 6V DC relays, (6) Resistors and variable resistors, (7) Transformer 230/12 volt AC, (8) Diodes and Zener diodes, and (9) LDR (light sensor) and LM35 sensor (heat sensor). According to energy.txt, using a microwave oven instead of a regular oven saves up to 50% on cooking energy costs (especially for small quantities of food).",
+    "actual": "The two coldest UK Bank Holidays in the dataset by lowest daily minimum temperature are New Year\u2019s Day (substitute day) on 2012-02-01 with a minimum temperature of -0.920 \u00b0C and Good Friday on 2013-03-29 with a minimum temperature of -0.520 \u00b0C [SQL Query 1].\n\n| Holiday Name | Date | Minimum Temperature (\u00b0C) | Maximum Temperature (\u00b0C) | Average Daily Household Consumption (kWh) |\n| :--- | :--- | :--- | :--- | :--- |\n| New Year\u2019s Day (substitute day) | 2012-02-01 | -0.920 | 3.360 | 13.865 [SQL Query 1] |\n| Good Friday | 2013-03-29 | -0.520 | 5.310 | 12.238 [SQL Query 1] |\n\n### Energy Conserving Chair Components\nThe 9 items listed under the 'List of components used' in the energy conserving chair paper are:\n1. Batteries [3]\n2. 555 timer IC [3]\n3. Darlington IC [3]\n4. LM324 comparator IC [3]\n5. 6V DC relays [3]\n6. Resistors and variable resistors [3]\n7. Transformer 230/12 volt AC [3]\n8. Diodes and Zener diodes [3]\n9. LDR (light sensor) and LM35 sensor (heat sensor) [3]\n\n### Microwave Oven Savings\nUsing a microwave oven instead of a regular oven can save up to **50 percent** on cooking energy costs [2].\n\n*Assumptions: Daily household energy consumption is calculated using days with complete 48 readings (`energy_count = 48`), and coldest Bank Holidays are ranked by the lowest daily minimum temperature recorded in the weather dataset.*",
+    "sql_queries": [
+      "SELECT h.Type AS holiday_name, CAST(h.\"Bank holidays\" AS DATE) AS holiday_date, ROUND(w.temperatureMin, 3) AS min_temp_celsius, ROUND(w.temperatureMax, 3) AS max_temp_celsius, ROUND(AVG(e.energy_sum), 3) AS avg_daily_household_kwh FROM uk_bank_holidays h JOIN weather_daily w ON CAST(h.\"Bank holidays\" AS DATE) = CAST(w.time AS DATE) JOIN energy_data e ON CAST(h.\"Bank holidays\" AS DATE) = CAST(e.day AS DATE) WHERE e.energy_count = 48 GROUP BY h.Type, h.\"Bank holidays\", w.temperatureMin, w.temperatureMax ORDER BY min_temp_celsius ASC LIMIT 2;"
+    ],
+    "data_rows": 2,
+    "sources": [
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "The datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT \nAs stated above in th e block diagram of this project, this chair works under the combined effect of three different circuits. So in \norder to understand the whole working of the circuit, we need to understand each circuit separately.  \n1. Time delay circuit \n \n(Circuit diagram for time delay circuit) \nComparator 1 has a threshold input (pin 6) and a control input (pin 5). In most applications, the control input is not used, so that \nthe control voltage equals +2/3 VCC. Output of this comparator is applied to set (S) input of the flip -flop. Whenever the threshold \nvoltage exceeds the control voltage, comparator 1 will set the flip -flop and its output is high . A high output from the flip -flop \nsaturates the discharge transistor and discharge the capacitor connected externally to pin 7. The  complementary signal out of the",
+        "relevance": 0.76
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "Microwaves save energy by reducing cooking times. In fact, one can save up to 50 percent on your cooking energy costs by using a microwave oven instead of a regular oven, especially for small quantities of food.\nRemember, microwaves cook food from the outside edge toward the centre of the dish, so if you\u2019re cooking more than one item, place larger and thicker items on the outside.\nUse an electric kettle to heat water. It\u2019s more energy efficient than using an electric cook top element.\nWhen buying a new electric kettle, choose one that has an automatic shut-off button and a heat-resistant handle.\nIt takes more energy to heat a dirty kettle. Regularly clean your electric kettle by combining boiling water and vinegar to remove mineral deposits.\nDon\u2019t overfill the kettle for just one drink. Heat only the amount of water you need.\nComputers",
+        "relevance": 0.75
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "When someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot \noperate as long as the relay in light sensitive circuit and temperature switch remains open for light and fan respectively. Relay in the \nlight sensitive switch gets closed only when the surrounding light intensity is less than the present level and similarly, th e fan \nswitches on only when the surrounding temperature increases beyond the preset magnitude. \nThus in this way the light and fans are operated to prevent the unnecessary wastage of electrical energy. \n \nList of components used \n1. Batteries \n2. 555 timer IC \n3. Darlington IC \n4. LM324 comparator IC \n5. 6V DC relays \n6. Resistors and variable resistors \n7. Transformer 230/12 volt Ac \n8. Diodes and Zener diodes \n9. LDR(light sensor) and LM35 sensor(heat sensor) \nThe datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT",
+        "relevance": 0.76
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "To help reduce heat loss, always insulate hot water pipes, especially where they run through unheated areas. Never insulate plastic pipes.\nBy reducing the temperature setting of water heater from 60 degrees to 50 degrees C, one could save over 18 percent of the energy used at the higher setting.\nMicrowave Ovens &Electric Kettles",
+        "relevance": 0.68
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 1)",
+        "text": "save energy when not required. So here is one idea how to conserve the electrical energy by using energy conserving chair.  \n______________________________________________________________________________________________ __________ \nI. INTRODUCTION  \nLife on Earth is driven by energy. Autotrophs take it from solar radiation and heterotrophs take it from autotrophs. Energy \ncaptured slowly by photosynthesis is stored up, and as denser reservoirs of energy have come into being over the course of Ea rth's \nhistory, heterotrophs that could use more energy evolved to exploit them, Homo sapiens is such a heterotroph; indeed, the ability to \nuse energy extra somatically (outside the body) enables human beings to use far more energy than any other heterotroph that has \never evolved. The control of fire and the exploitation of fossil fuels have made it possible for Homo sapiens to release, in a short \ntime, vast amounts of energy that accumulated long before the species appeared.",
+        "relevance": 0.74
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 5)",
+        "text": "in service jobs that enable them to work from home instead of commuting to work each day.[6] \nElectric motors consume more than 60% of all electrical energ y generated and are responsible for the loss of 10 to 20% of all \nelectricity converted into mechanical energy.  \nConsumers are often poorly informed of the savings of energy efficient products. The research one must put into conserving \nenergy often is too t ime consuming and costly when there are cheaper products and technology available using today's fossil \nfuels.[8] Some governments and NGOs are attempting to reduce this compl exity with ecolabels that make differences in energy \nefficiency easy to research while shopping. \nTechnology needs to be able to change behavioral patterns, it can do this by allowing energ y users, business and residential, to \nsee graphically the impact their energy use can have in their workplace or homes. Advanced real -time energy metering is able to",
+        "relevance": 0.66
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.8-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  }
+]

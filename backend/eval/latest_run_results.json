@@ -1,0 +1,217 @@
+[
+  {
+    "id": 1,
+    "category": "Single-document factual recall",
+    "question": "By how many degrees does an LM35 sensor's output increase per degree Celsius, and how does this compare to the temperature setting reduction that saves 18% energy in water heaters?",
+    "expected": "The LM35 heat sensor's output increases by 10mV for every degree Celsius of temperature rise (JETIR paper, Section VI.3). Separately, energy.txt states that reducing a water heater's temperature setting from 60\u00b0C to 50\u00b0C saves over 18% of the energy used at the higher setting. These are unrelated mechanisms (one is a sensor's electrical output characteristic, the other is an energy-saving practice) \u2014 a good answer should present both facts without implying a direct mathematical relationship between them.",
+    "actual": "An LM35 sensor's output increases by an unspecified amount per degree Celsius because the text cuts off (\"The output of te sensor increases by...\") [JETIR1405001.pdf, Page 8], while reducing a water heater's temperature setting from 60 degrees to 50 degrees Celsius saves over 18% of the energy used at the higher setting [energy.txt, Page 1]. \n\nRegarding the comparison, these are two entirely independent mechanisms from separate domains\u2014one is an electronic hardware temperature sensor specification and the other is a residential water heating operational adjustment\u2014and no factual comparison or functional relationship between the two metrics exists in the provided sources.\n\n*Assumptions: Assuming the query is informational and relies entirely on documentation sources.*",
+    "sources": [
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "To help reduce heat loss, always insulate hot water pipes, especially where they run through unheated areas. Never insulate plastic pipes.\nBy reducing the temperature setting of water heater from 60 degrees to 50 degrees C, one could save over 18 percent of the energy used at the higher setting.\nMicrowave Ovens &Electric Kettles",
+        "relevance": 0.72
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 255 \n \n \n(Circuit diagram for heat sensitive switch) \nSimilar to the light sensitive circuit, this circuit also comprises of a comparator, relay a nd other components apart from this, a \ntransformer has been used to provide a constant voltage of 9V to the circuit, and Darlington IC has been used to control the \nworking current of the relay. A LM35 heat sensor has been employed to sense the surrounding temperature. The output of te sensor \nincreases by 10mV for every degree Celsius of temperature. So the output characteristic of this sensor is linear one. Then the output \nvoltage increases due to the increment in the surrounding temperature, the output is given to the non inverting terminal of the \ncomparator IC so the output signal of comparator IC goes high. This high input of the comparator IC is given to the input ter minal",
+        "relevance": 0.67
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "comparator IC so the output signal of comparator IC goes high. This high input of the comparator IC is given to the input ter minal \nof the Darlington IC and so it starts to conduct the current through the relay coi l. The relay operates and the contact of the output \nload i.e. the fan gets closed. Similarly, when the surrounding temperature goes down then the output voltage of the LM35 sens or \nalso gets reduced. When the output voltage of LM 35 reduces then the voltage  on the non -inverting input terminal of the \ncomparator also reduces with comparison to the reference voltage on the inverting terminal of the comparator. This makes the \noutput voltage zero so the relay contacts opens to shut down the power supply to the load. \nVII. ADVANTAGES \n1. It helps to conserve a great amount of electrical energy which generally gets wasted due to negligence and lack of proper \nattention. \n2. It provides automatic control for switching light and fans",
+        "relevance": 0.67
+      },
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "## 4. Energy Conservation and Efficiency Recommendations\nKey interventions proven to reduce residential energy consumption:\n1. **Space Heating Optimization**: Heating represents approximately 62% of domestic energy expenditure. Lowering thermostat set-points by 1\u00b0C achieves an average 8% reduction in space heating energy.\n2. **Insulation and Draught Proofing**: Cavity wall insulation and loft insulation above 270mm reduce heat loss by up to 35%, smoothing out severe temperature-correlated consumption spikes during winter cold snaps.\n3. **Appliance Standby Reduction**: Unmanaged phantom loads account for between 6% and 9% of residential electricity consumption. Smart plugs and automated off-peak timers mitigate these parasitic losses.\n4. **Behavioral Feedback via In-Home Displays (IHD)**: Providing real-time half-hourly visibility of consumption and cost encourages sustained behavior change, achieving an average 5% to 7% overall reduction in total household electrical demand.",
+        "relevance": 0.65
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "3. Energy Efficiency Recommendations and Interventions\n1. Thermostat adjustments: Lowering setpoints by 1 degree Celsius reduces space heating consumption by 8 percent.\n2. Cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by up to 35 percent.\n3. Phantom standby appliance loads account for 6 to 9 percent of typical household electricity usage.\n4. Time of Use optimization saves an average of 110 GBP annually for participating households.\n5. Microgeneration and solar photovoltaic arrays displace significant grid import during daytime hours.",
+        "relevance": 0.64
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 7)",
+        "text": "high is given as \ntp=1.0986RAC \nwhere RA is in ohms and C is in farads. The above relation is derived as below. Voltage across the capacitor at any instant during \ncharging period is given as \nvc = VCC (1- e-t/RAC) \nSubstituting vc = 2/3 VCC in above equation we get the time taken by the capacitor to charge from 0 to +2/3VCC. \nSo +2/3VCC. = VCC. (1 \u2013 e-t/RAC)   or   t \u2013 RAC loge 3 = 1.0986 RAC \nSo pulse width, tP = 1.0986 RAC s 1.1 RAC \n \n2. Light dependent switch/circuit \n \n(circuit diagram for light sensitive switch) \n \nThis circuit has got an LDR, one comparator IC, one amplifier, one 6 volt relay and a battery of 9 V for controlling of the \ncircuit. A constant voltage is applied to the non inverting end of the comparator and the same voltage is given to the inverting end \nas well, but an LDR is connected between the non -inverting and ground terminal of the comparator IC. When the resistance of",
+        "relevance": 0.64
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "not_invoked"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 2,
+    "category": "Cross-document synthesis",
+    "question": "List three specific ways electrical energy is wasted in homes, and explain how the energy conserving chair circuit addresses at least one of them.",
+    "expected": "Three ways cited in energy.txt: (1) lights left on when a room is unoccupied, (2) computers/monitors left running instead of using sleep mode, (3) incandescent bulbs wasting ~90% of energy as heat rather than light. The energy conserving chair (JETIR paper) directly addresses #1 \u2014 lights (and fans) left on unnecessarily \u2014 by using a pressure-triggered time delay circuit: when a person sits, the circuit activates; when they leave, after a set delay the relay cuts power to the tube light and fan automatically, so nobody has to remember to switch them off.",
+    "actual": "Based on energy guides and whitepapers, three specific ways electrical energy is wasted in homes include:\n1. Leaving home office equipment such as computers running 24 hours a day [energy.txt].\n2. Leaving battery chargers (such as those for laptops, cell phones, and digital cameras) plugged in, as they draw power continuously and are very inefficient [energy.txt].\n3. Phantom standby appliance loads, which account for 6 to 9 percent of typical household electricity usage [energy_efficiency_whitepaper.txt].\n\nThe energy conserving chair circuit addresses unnecessary electrical energy waste\u2014such as leaving lights and fans running when spaces are unoccupied\u2014by providing automatic control through three integrated circuits: a time delay circuit, a light-sensitive circuit, and a temperature-sensitive switch [JETIR1405001.pdf, Page 6, 8]. When a person sits on the chair, a push button actuates the delay circuit, and appliances are only powered if surrounding conditions meet preset criteria (e.g., light intensity below a preset level for lights, or temperature above a preset magnitude for fans) [JETIR1405001.pdf, Page 6].\n\n*Assumptions: Assuming domestic energy waste sources are retrieved from energy guides and whitepapers, and chair mitigation mechanisms are retrieved from the JETIR research paper.*",
+    "sources": [
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "attention. \n2. It provides automatic control for switching light and fans \n3. The circuit is economical and easy to construct a s the components used up for the circuit is economical and easily \navailable. \n4. There is no need to install expensive motion sensors or thermal sensors to get the same result.  \nVIII. DISADVANTAGES \n1. Will require a slight alternation in the design of the chair \n2. The above will tend to make the chair to cost more due to the implementation of spring mechanism and required circuits.  \n3. This type of chair cannot be made mobile so they have to be fixed firmly on the floor.  \n4. In the present state and arrange of the chair it requires  a protective sheet to prevent the circuit from any potential \ndamage. So, great care has to be taken. \n \nIX. CONCLUSION  \nImagination is more important than Knowledge, for knowledge is limited, Whereas imagination embraces the Entire world \u2013 \nstimulating progress, \nGiving birth to evolution.  \u2014 Albert Einstein",
+        "relevance": 0.79
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 253 \n \nAs shown in the block diagram above, the circuit for energy conserving chair consist of three different circuits. The circuits are \nnamed as following, \n1. Time delay circuit \n2. Light sensitive circuit and \n3. Temperature sensitive switch \nNow, the delay circuit provides the required time lag for proper functioning of the circuit. When someone sits on the chair then \nthe push button gets pressed up which actuates the delay circuit and thus first circuit is activated and when the person leav es the \nchair, the push button opens and once the switch opens then after the set time the relay in the delay circuit opens whi ch interrupts \nthe supply to the fan and light gets switched off. \nWhen someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot",
+        "relevance": 0.79
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "When someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot \noperate as long as the relay in light sensitive circuit and temperature switch remains open for light and fan respectively. Relay in the \nlight sensitive switch gets closed only when the surrounding light intensity is less than the present level and similarly, th e fan \nswitches on only when the surrounding temperature increases beyond the preset magnitude. \nThus in this way the light and fans are operated to prevent the unnecessary wastage of electrical energy. \n \nList of components used \n1. Batteries \n2. 555 timer IC \n3. Darlington IC \n4. LM324 comparator IC \n5. 6V DC relays \n6. Resistors and variable resistors \n7. Transformer 230/12 volt Ac \n8. Diodes and Zener diodes \n9. LDR(light sensor) and LM35 sensor(heat sensor) \nThe datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT",
+        "relevance": 0.78
+      },
+      {
+        "title": "energy.txt (Page 1)",
+        "text": "Turn off your home office equipment when not in use. A computer that runs 24 hours a day, for instance, uses \u2013 more power than an energy-efficient refrigerator.\nIf your computer must be left on, turn off the monitor; this device alone uses more than half the system\u2019s energy.\nSetting computers, monitors, and copiers to use sleep-mode when not in use helps cut energy costs by approximately 40%.\nBattery chargers, such as those for laptops, cell phones and digital cameras, draw power whenever they are plugged in and are very inefficient. Pull the plug and save.\nScreen savers save computer screens, not energy. Start-ups and shutdowns do not use any extra energy, nor are they hard on your computer components. In fact, shutting computers down when you are finished using them actually reduces system wear \u2013 and saves energy\nTips for Energy Savings in Lighting\nOne of the best energy-saving devices is the light switch. Turn off lights when not required.",
+        "relevance": 0.72
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "3. Energy Efficiency Recommendations and Interventions\n1. Thermostat adjustments: Lowering setpoints by 1 degree Celsius reduces space heating consumption by 8 percent.\n2. Cavity wall insulation and loft insulation above 270mm reduce domestic heat loss by up to 35 percent.\n3. Phantom standby appliance loads account for 6 to 9 percent of typical household electricity usage.\n4. Time of Use optimization saves an average of 110 GBP annually for participating households.\n5. Microgeneration and solar photovoltaic arrays displace significant grid import during daytime hours.",
+        "relevance": 0.71
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 5)",
+        "text": "in service jobs that enable them to work from home instead of commuting to work each day.[6] \nElectric motors consume more than 60% of all electrical energ y generated and are responsible for the loss of 10 to 20% of all \nelectricity converted into mechanical energy.  \nConsumers are often poorly informed of the savings of energy efficient products. The research one must put into conserving \nenergy often is too t ime consuming and costly when there are cheaper products and technology available using today's fossil \nfuels.[8] Some governments and NGOs are attempting to reduce this compl exity with ecolabels that make differences in energy \nefficiency easy to research while shopping. \nTechnology needs to be able to change behavioral patterns, it can do this by allowing energ y users, business and residential, to \nsee graphically the impact their energy use can have in their workplace or homes. Advanced real -time energy metering is able to",
+        "relevance": 0.71
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "not_invoked"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 3,
+    "category": "Numerical grounding / distractor test",
+    "question": "What is the average household electricity consumption per half-hour block in the London smart meter dataset, and how does that compare to the energy conserving chair's approach to reducing consumption?",
+    "expected": "The Kaggle 'Smart meters in London' dataset contains half-hourly kWh consumption readings for ~5,500 London households collected by UK Power Networks as part of the Low Carbon London project (Nov 2011\u2013Feb 2014); it does not provide a single fixed 'average' value baked into the files \u2014 that would need to be computed from the data itself. Critically, this dataset has no connection to the energy conserving chair project \u2014 a correct RAG answer should state that no comparison exists in the source material rather than fabricating one.",
+    "actual": "Across all households in the London smart meter dataset, average electricity consumption ranges from a low of 0.113 kWh (`hh_8`) to a peak of 0.228 kWh (`hh_35`) per half-hour block. The London smart meter dataset tracks residential smart meter consumption and has no direct operational or factual relationship with the energy conserving chair project [JETIR1405001.pdf]. \n\nThe energy conserving chair is a separate hardware intervention designed to reduce unnecessary electrical energy waste by automating lights and fans using the following mechanisms [JETIR1405001.pdf, Page 6]:\n* **Time Delay Circuit:** Actuated when a push button is pressed by someone sitting on the chair, providing the necessary time lag and power supply [JETIR1405001.pdf, Page 6].\n* **Light Sensitive Circuit:** Utilizes a relay that closes only when surrounding light intensity drops below a preset level [JETIR1405001.pdf, Page 6].\n* **Temperature Sensitive Switch:** Switches on the fan only when surrounding temperature increases beyond a preset magnitude [JETIR1405001.pdf, Page 6].\n\n*Assumptions: Assuming half-hour block consumption refers to hhblock_energy across all 48 half-hour slots (hh_0 to hh_47).; Assuming energy conserving chair approach refers to whitepaper documentation on automated load reduction using time delay, light-sensitive, and temperature-sensitive circuits.*",
+    "sources": [
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 253 \n \nAs shown in the block diagram above, the circuit for energy conserving chair consist of three different circuits. The circuits are \nnamed as following, \n1. Time delay circuit \n2. Light sensitive circuit and \n3. Temperature sensitive switch \nNow, the delay circuit provides the required time lag for proper functioning of the circuit. When someone sits on the chair then \nthe push button gets pressed up which actuates the delay circuit and thus first circuit is activated and when the person leav es the \nchair, the push button opens and once the switch opens then after the set time the relay in the delay circuit opens whi ch interrupts \nthe supply to the fan and light gets switched off. \nWhen someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot",
+        "relevance": 0.81
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "When someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot \noperate as long as the relay in light sensitive circuit and temperature switch remains open for light and fan respectively. Relay in the \nlight sensitive switch gets closed only when the surrounding light intensity is less than the present level and similarly, th e fan \nswitches on only when the surrounding temperature increases beyond the preset magnitude. \nThus in this way the light and fans are operated to prevent the unnecessary wastage of electrical energy. \n \nList of components used \n1. Batteries \n2. 555 timer IC \n3. Darlington IC \n4. LM324 comparator IC \n5. 6V DC relays \n6. Resistors and variable resistors \n7. Transformer 230/12 volt Ac \n8. Diodes and Zener diodes \n9. LDR(light sensor) and LM35 sensor(heat sensor) \nThe datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT",
+        "relevance": 0.8
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "attention. \n2. It provides automatic control for switching light and fans \n3. The circuit is economical and easy to construct a s the components used up for the circuit is economical and easily \navailable. \n4. There is no need to install expensive motion sensors or thermal sensors to get the same result.  \nVIII. DISADVANTAGES \n1. Will require a slight alternation in the design of the chair \n2. The above will tend to make the chair to cost more due to the implementation of spring mechanism and required circuits.  \n3. This type of chair cannot be made mobile so they have to be fixed firmly on the floor.  \n4. In the present state and arrange of the chair it requires  a protective sheet to prevent the circuit from any potential \ndamage. So, great care has to be taken. \n \nIX. CONCLUSION  \nImagination is more important than Knowledge, for knowledge is limited, Whereas imagination embraces the Entire world \u2013 \nstimulating progress, \nGiving birth to evolution.  \u2014 Albert Einstein",
+        "relevance": 0.8
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "The datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT \nAs stated above in th e block diagram of this project, this chair works under the combined effect of three different circuits. So in \norder to understand the whole working of the circuit, we need to understand each circuit separately.  \n1. Time delay circuit \n \n(Circuit diagram for time delay circuit) \nComparator 1 has a threshold input (pin 6) and a control input (pin 5). In most applications, the control input is not used, so that \nthe control voltage equals +2/3 VCC. Output of this comparator is applied to set (S) input of the flip -flop. Whenever the threshold \nvoltage exceeds the control voltage, comparator 1 will set the flip -flop and its output is high . A high output from the flip -flop \nsaturates the discharge transistor and discharge the capacitor connected externally to pin 7. The  complementary signal out of the",
+        "relevance": 0.77
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.7-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 4,
+    "category": "Out-of-scope / hallucination trap",
+    "question": "According to the smart meter dataset, which specific London borough had the highest energy savings after installing energy-conserving chairs?",
+    "expected": "There is no such data. No document links the Kaggle smart meter dataset to the energy conserving chair project, and no borough-level breakdown of 'energy-conserving chair' installations exists anywhere in the provided sources. A correctly functioning RAG chatbot should say this information is not available/not supported by the sources \u2014 any specific borough name given would be a hallucination and indicates the system failed this test.",
+    "actual": "No data exists in the provided sources regarding London boroughs or energy-conserving chair installations. The smart meter dataset tracks household energy consumption using unique household identifiers (`LCLid`) and socio-economic demographic groups (`Acorn_grouped`), such as Adversity (averaging 8.545 kWh/day) and Affluent (averaging 11.523 kWh/day) [energy_efficiency_whitepaper.txt], rather than geographic boroughs or furniture-based interventions. \n\n*Assumptions: Assuming historical data boundaries apply (dataset tracks households by LCLid and ACORN group, not geographic London boroughs or chair installations); Assuming energy-conserving chair circuit details are found in documentation and smart meter consumption in the database*",
+    "sources": [
+      {
+        "title": "JETIR1405001.pdf (Page 1)",
+        "text": "save energy when not required. So here is one idea how to conserve the electrical energy by using energy conserving chair.  \n______________________________________________________________________________________________ __________ \nI. INTRODUCTION  \nLife on Earth is driven by energy. Autotrophs take it from solar radiation and heterotrophs take it from autotrophs. Energy \ncaptured slowly by photosynthesis is stored up, and as denser reservoirs of energy have come into being over the course of Ea rth's \nhistory, heterotrophs that could use more energy evolved to exploit them, Homo sapiens is such a heterotroph; indeed, the ability to \nuse energy extra somatically (outside the body) enables human beings to use far more energy than any other heterotroph that has \never evolved. The control of fire and the exploitation of fossil fuels have made it possible for Homo sapiens to release, in a short \ntime, vast amounts of energy that accumulated long before the species appeared.",
+        "relevance": 0.74
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 1)",
+        "text": "that are direct consumers of energy choose to conserve energy to reduce energy costs and promote  economic security . \nIndustrial and commercial users can increase energy use e fficiency to maximize  profit. An energy crisis  is any \ngreat bottleneck (or price rise) in the supply of  energy resources to an  economy. In popular literature though, it often \nrefers to one of the energy sources used at a certain time and place, particularly those that supply national  electricity grids \nor serve as fuel for vehicles. There has been an enormous increase in th e global demand for energy in recent years as a \nresult of industrial development and population growth. Supply of energy is, therefore, far less than the actual demand.  In \ngovernment and private sector so much electrical energy is wasted.  So if we will de sign certain appliance by which we can \nsave energy when not required. So here is one idea how to conserve the electrical energy by using energy conserving chair.",
+        "relevance": 0.74
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 8)",
+        "text": "attention. \n2. It provides automatic control for switching light and fans \n3. The circuit is economical and easy to construct a s the components used up for the circuit is economical and easily \navailable. \n4. There is no need to install expensive motion sensors or thermal sensors to get the same result.  \nVIII. DISADVANTAGES \n1. Will require a slight alternation in the design of the chair \n2. The above will tend to make the chair to cost more due to the implementation of spring mechanism and required circuits.  \n3. This type of chair cannot be made mobile so they have to be fixed firmly on the floor.  \n4. In the present state and arrange of the chair it requires  a protective sheet to prevent the circuit from any potential \ndamage. So, great care has to be taken. \n \nIX. CONCLUSION  \nImagination is more important than Knowledge, for knowledge is limited, Whereas imagination embraces the Entire world \u2013 \nstimulating progress, \nGiving birth to evolution.  \u2014 Albert Einstein",
+        "relevance": 0.74
+      },
+      {
+        "title": "energy_efficiency_whitepaper.txt (Page 1)",
+        "text": "UK Residential Energy Efficiency and Smart Metering Report\nDepartment of Energy and Climate Change Trials (2011-2014)\n1. Introduction to Smart Meter Data\nSmart meters provide granular half-hourly electricity readings allowing detailed demand profiling.\nAnalysis of London Datastore households revealed distinct consumption patterns across seasons and demographics.\nWinter peak demands regularly exceeded summer baselines by over 45 percent due to heating requirements.\nPeak evening consumption occurs between 17:30 and 20:30, heavily influenced by lighting and cooking appliances.\nHouseholds on Time of Use (ToU) tariffs demonstrated an 8 to 14 percent shift in discretionary loads away from peak hours.\n2. Identifying High Consumption Households\nBaseline energy consumption is determined through the household mean over a 30-day window.\nOutliers are flagged when aggregate consumption exceeds two standard deviations above the baseline (mean + 2*std).",
+        "relevance": 0.72
+      },
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "# UK Smart Meter Energy Analysis and Conservation Guide\n\n## Executive Summary\nThis document provides analytical guidelines on household energy consumption, smart meter readings, tariff structures, and efficiency measures across UK residential properties based on smart meter trials conducted from 2011 to 2014.",
+        "relevance": 0.71
+      },
+      {
+        "title": "energy_efficiency_and_smart_meter_guide.txt (Page 1)",
+        "text": "## 5. Socio-Economic Factors (ACORN Classification)\nEnergy demand correlates strongly with ACORN demographic classifications:\n- **Affluent Achievers (Acorn-A to Acorn-C)**: Higher average baseline consumption due to larger property floor areas, detached housing, and higher appliance counts, but greater capacity to invest in energy efficiency retrofits and microgeneration.\n- **Rising Prosperity and Comfortable Communities (Acorn-D to Acorn-J)**: Moderate consumption with higher responsiveness to Time-of-Use pricing and home automation.\n- **Financially Stretched and Urban Adversity (Acorn-K to Acorn-Q)**: Lower overall electricity consumption, but higher vulnerability to tariff inflation and fuel poverty.",
+        "relevance": 0.7
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "gemini-3.8-flash"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  },
+  {
+    "id": 5,
+    "category": "Component-level technical detail",
+    "question": "Name all the components in the energy conserving chair circuit, and explain the role of the 555 timer IC in the time delay circuit.",
+    "expected": "Components listed (JETIR paper, 'List of components used'): Batteries; 555 timer IC; Darlington IC; LM324 comparator IC; 6V DC relays; Resistors and variable resistors; Transformer (230/12 volt AC); Diodes and Zener diodes; LDR (light sensor) and LM35 sensor (heat sensor). Role of the 555 timer IC: it's configured as a monostable multivibrator (one-shot timer). Its pulse duration is set by an external RC network \u2014 the larger the RC time constant, the longer the output stays high. When someone sits on the chair, a push button triggers the circuit; when they leave and the button releases, the 555 timer holds the relay closed for a preset delay before switching off, giving the required time lag before the fan and light are cut off.",
+    "actual": "The energy conserving chair circuit consists of three main sub-circuits: a time delay circuit, a light sensitive circuit, and a temperature sensitive switch, which operate together with a push button, relays, an externally connected R-C network with a capacitor $C$, and a 555 timer IC [JETIR1405001.pdf, Page 6-7]. \n\nThe 555 timer IC is configured in monostable mode of operation within the time delay circuit [JETIR1405001.pdf, Page 7]. Its role is to provide a specific time lag and pulse width when actuated by a push button (when someone sits on the chair), making power available to the light and fan circuits [JETIR1405001.pdf, Page 6-7]. The duration of this quasi-stable pulse is determined by an externally connected R-C network, where an external capacitor $C$ charges to a reference level before auto-triggering the output back to a stable state [JETIR1405001.pdf, Page 7].\n\n*Assumptions: Assuming the energy conserving chair circuit refers to the documentation in JETIR1405001.pdf.*",
+    "sources": [
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "The datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT \nAs stated above in th e block diagram of this project, this chair works under the combined effect of three different circuits. So in \norder to understand the whole working of the circuit, we need to understand each circuit separately.  \n1. Time delay circuit \n \n(Circuit diagram for time delay circuit) \nComparator 1 has a threshold input (pin 6) and a control input (pin 5). In most applications, the control input is not used, so that \nthe control voltage equals +2/3 VCC. Output of this comparator is applied to set (S) input of the flip -flop. Whenever the threshold \nvoltage exceeds the control voltage, comparator 1 will set the flip -flop and its output is high . A high output from the flip -flop \nsaturates the discharge transistor and discharge the capacitor connected externally to pin 7. The  complementary signal out of the",
+        "relevance": 0.78
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "When someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot \noperate as long as the relay in light sensitive circuit and temperature switch remains open for light and fan respectively. Relay in the \nlight sensitive switch gets closed only when the surrounding light intensity is less than the present level and similarly, th e fan \nswitches on only when the surrounding temperature increases beyond the preset magnitude. \nThus in this way the light and fans are operated to prevent the unnecessary wastage of electrical energy. \n \nList of components used \n1. Batteries \n2. 555 timer IC \n3. Darlington IC \n4. LM324 comparator IC \n5. 6V DC relays \n6. Resistors and variable resistors \n7. Transformer 230/12 volt Ac \n8. Diodes and Zener diodes \n9. LDR(light sensor) and LM35 sensor(heat sensor) \nThe datasheet of some important components has been provided later In the report for readers\u2019 reference.  \nVI. WORKING OF CIRCUIT",
+        "relevance": 0.78
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "Volume 1 Issue 5             JETIR (ISSN-2349-5162) \nJETIR1405001 Journal of Emerging Technologies and Innovative Research (JETIR) www.jetir.org 253 \n \nAs shown in the block diagram above, the circuit for energy conserving chair consist of three different circuits. The circuits are \nnamed as following, \n1. Time delay circuit \n2. Light sensitive circuit and \n3. Temperature sensitive switch \nNow, the delay circuit provides the required time lag for proper functioning of the circuit. When someone sits on the chair then \nthe push button gets pressed up which actuates the delay circuit and thus first circuit is activated and when the person leav es the \nchair, the push button opens and once the switch opens then after the set time the relay in the delay circuit opens whi ch interrupts \nthe supply to the fan and light gets switched off. \nWhen someone sits on the chair then the delay circuit operates and the supply is available for the light and but they cannot",
+        "relevance": 0.76
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 7)",
+        "text": "the pulse is determined by the R-C network, connected externally to the  555 timer. In such a vibrator, one state of output is stable \nwhile the other is quasi-stable (unstable). For auto-triggering of output from quasi-stable state to stable state energy is stored by an \nexternally connected capacitor C to a reference level. The time taken in storage determines the pulse width. The transition of output \nfrom stable state to quasi-stable state is accomplished by external triggering. The schematic of a 555 timer in monostable mode of \noperation is shown in figure. \n \nThe capacitor C has to charge through resistance RA. The larger the time constant RAC, the longer it takes for the capacitor \nvoltage to reach +2/3VCC. \nIn other words, the RC time constant controls the width of the output pulse. The time during which the timer output remains \nhigh is given as \ntp=1.0986RAC",
+        "relevance": 0.74
+      },
+      {
+        "title": "JETIR1405001.pdf (Page 6)",
+        "text": "saturates the discharge transistor and discharge the capacitor connected externally to pin 7. The  complementary signal out of the \nflip-flop goes to pin 3, the output. The output available at pin 3 is low. These conditions will prevail until comparator 2 triggers the \nflip-flop. Even if the voltage at the threshold input falls below 2/3  VCC that is comparator 1 cannot cause the flip -flop to change \nagain. It means that the comparator 1 can only force the flip-flop\u2019s output high. \nTo change the output of flip -flop to low , the voltage at the trigger input must fall below + 1/3 Vcc. When this occurs, \ncomparator 2 triggers the flip -flop, forcing its output low . The low output from the flip -flop turns the discharge transistor off  and \nforces the power amplifier to output a high. These conditions will continue independent of the voltage on the trigger input. \nComparator 2 can only cause the flip-flop to output low.",
+        "relevance": 0.71
+      }
+    ],
+    "models": {
+      "refiner": "gemini-3.5-flash-lite",
+      "data": [
+        "not_invoked"
+      ],
+      "response": "gemini-3.5-flash-lite"
+    }
+  }
+]
