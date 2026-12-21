@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm, groq_chat
-from config import FAST_LLM_MODEL, LLM_MODEL
+from config import RESPONSE_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
 from agents.context_format import format_data_for_llm, format_docs_for_llm
 from agents.timing import record_step, set_agent_total, record_tokens
 
@@ -63,7 +63,7 @@ CRITICAL FORMATTING & SYNTHESIS RULES:
 
 
 class ResponseAgent:
-    def __init__(self, model: str = FAST_LLM_MODEL):
+    def __init__(self, model: str = RESPONSE_LLM_MODEL):
         try:
             self.client = get_llm()
         except Exception as e:

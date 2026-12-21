@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 # Add parent directory to path for config imports
 sys.path.append(str(Path(__file__).resolve().parent))
-from config import EMBEDDING_MODEL, CHROMA_PERSIST_DIR, GEMINI_API_KEY, DOCS_DIR
+from config import EMBEDDING_MODEL, CHROMA_PERSIST_DIR, GEMINI_API_KEY, DOCS_DIR, USE_LOCAL_EMBEDDINGS
 from agents.timing import record_step
 
 load_dotenv()
@@ -15,27 +15,47 @@ load_dotenv()
 
 def get_embedding_model(model_name=EMBEDDING_MODEL):
     """
-    Returns GoogleGenerativeAIEmbeddings if API key is provided,
-    otherwise falls back to local ONNX embeddings (all-MiniLM-L6-v2)
-    so the RAG pipeline works out of the box offline or online.
+    Returns local FastEmbed ONNX embeddings (BAAI/bge-small-en-v1.5) by default
+    so RAG runs offline with zero API latency/quota. Falls back to ChromaDB's
+    built-in ONNX all-MiniLM-L6-v2 if fastembed is unavailable. Set
+    USE_LOCAL_EMBEDDINGS=false to use GoogleGenerativeAIEmbeddings instead.
     """
-    key = os.getenv("gemini_api_key") or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+    if not USE_LOCAL_EMBEDDINGS:
+        key = os.getenv("gemini_api_key") or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+        if key and not key.startswith("your_") and not key.startswith("PASTE_") and len(key.strip()) > 15:
+            try:
+                from langchain_google_genai import GoogleGenerativeAIEmbeddings
+                print(f"[RAG] Using Google Generative AI Embeddings ({model_name}).")
+                return GoogleGenerativeAIEmbeddings(
+                    model=model_name,
+                    google_api_key=key
+                )
+            except Exception as e:
+                print(f"[RAG] Warning initializing GoogleGenerativeAIEmbeddings: {e}")
 
-    if key and not key.startswith("your_") and not key.startswith("PASTE_") and len(key.strip()) > 15:
-        try:
-            from langchain_google_genai import GoogleGenerativeAIEmbeddings
-            print(f"[RAG] Using Google Generative AI Embeddings ({model_name}).")
-            return GoogleGenerativeAIEmbeddings(
-                model=model_name,
-                google_api_key=key
-            )
-        except Exception as e:
-            print(f"[RAG] Warning initializing GoogleGenerativeAIEmbeddings: {e}")
-
-
-    # Fallback to local embedded ONNX model (offline capable, no API key required)
-    print("[RAG] Using local high-performance embeddings (all-MiniLM-L6-v2).")
     from langchain_core.embeddings import Embeddings
+
+    try:
+        from fastembed import TextEmbedding
+        fe_model = model_name if model_name and not model_name.startswith("models/") else "BAAI/bge-small-en-v1.5"
+        print(f"[RAG] Using local FastEmbed ONNX embeddings ({fe_model}).")
+
+        class FastEmbedWrapper(Embeddings):
+            def __init__(self, name: str):
+                self.model = TextEmbedding(model_name=name)
+
+            def embed_documents(self, texts):
+                return [vec.tolist() for vec in self.model.embed(list(texts))]
+
+            def embed_query(self, text):
+                return next(self.model.embed([text])).tolist()
+
+        return FastEmbedWrapper(fe_model)
+    except Exception as e:
+        print(f"[RAG] Warning initializing FastEmbed ({e}); falling back to all-MiniLM-L6-v2.")
+
+    # Fallback: built-in ONNX model (offline capable, no API key required)
+    print("[RAG] Using local ONNX embeddings (all-MiniLM-L6-v2).")
     from chromadb.utils import embedding_functions
 
     class LocalFallbackEmbeddings(Embeddings):

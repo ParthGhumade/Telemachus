@@ -33,11 +33,14 @@ def require_api_key():
         )
     return key
 
-# Model Configurations (Groq for LLM inference; Gemini kept for existing ChromaDB embeddings)
+# Model Configurations (3 separate Groq models to unlock 3x 8K TPM / 200K TPD quotas; Gemini kept for existing ChromaDB embeddings)
+REFINER_LLM_MODEL = os.getenv("REFINER_LLM_MODEL", "qwen/qwen3.8-27b")
 DATA_LLM_MODEL = os.getenv("GROQ_DATA_MODEL", "openai/gpt-oss-120b")
+RESPONSE_LLM_MODEL = os.getenv("RESPONSE_LLM_MODEL", "openai/gpt-oss-20b")
 FAST_LLM_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
 LLM_MODEL = os.getenv("GROQ_DATA_MODEL", "openai/gpt-oss-120b")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+USE_LOCAL_EMBEDDINGS = os.getenv("USE_LOCAL_EMBEDDINGS", "true").lower() in ("1", "true", "yes")
 
 
 # Auto-locate DOCS_DIR

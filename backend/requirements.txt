@@ -138,3 +138,4 @@ xxhash==4.0.0
 yarl==1.24.5
 zstandard==0.25.0
 gdown>=5.0.0
+fastembed>=0.4.0

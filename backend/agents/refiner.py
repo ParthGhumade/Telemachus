@@ -16,7 +16,7 @@ from pathlib import Path
 # Add backend to path so we can import llm
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
 from llm import get_llm, groq_chat
-from config import FAST_LLM_MODEL, LLM_MODEL
+from config import REFINER_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
 from agents.utils import clean_json_response
 from agents.schema_context import build_catalog_block
 from agents.context_format import format_history_for_llm
@@ -122,7 +122,7 @@ CORE OPERATIONAL RULES:
 
 
 class RefinerAgent:
-    def __init__(self, model: str = FAST_LLM_MODEL):
+    def __init__(self, model: str = REFINER_LLM_MODEL):
         try:
             self.client = get_llm()
         except Exception as e:
@@ -229,7 +229,7 @@ class RefinerAgent:
         record_step("refiner", "history_format", (time.perf_counter() - t0) * 1000)
         user_message = f"PRIOR CONVERSATION HISTORY:\n{history_context}\n\nCURRENT USER QUERY:\n{query}"
 
-        models_to_try = [self.model, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
+        models_to_try = [self.model, "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
