@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -17,6 +18,38 @@ from config import PARQUET_DIR, DOCS_DIR, CHROMA_PERSIST_DIR, DUCKDB_PATH
 from database import init_db
 from inputpdf import ingest
 
+DEFAULT_DATASET_RELEASE_URL = (
+    "https://github.com/ParthGhumade/Telemachus/releases/download/dataset-v1/dataset.zip"
+)
+DOC_EXTENSIONS = (".txt", ".md", ".pdf")
+
+
+def download_from_url(url: str, dest_path: Path) -> bool:
+    """
+    Downloads dataset.zip directly from an HTTP(S) URL (e.g. GitHub Release asset)
+    using curl with redirect following and failure detection.
+    """
+    print(f"[Dataset Setup] Downloading dataset archive from URL: {url}")
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
+    try:
+        subprocess.run(
+            ["curl", "-fSL", "--retry", "3", "--retry-delay", "2", "-o", str(tmp_path), url],
+            check=True,
+        )
+        if tmp_path.exists() and tmp_path.stat().st_size > 1000:
+            tmp_path.replace(dest_path)
+            size_mb = round(dest_path.stat().st_size / (1024 * 1024), 2)
+            print(f"[Dataset Setup] Download complete: {dest_path} ({size_mb} MB)")
+            return True
+        print("[Dataset Setup] Warning: Downloaded file appears invalid or empty.")
+        tmp_path.unlink(missing_ok=True)
+        return False
+    except Exception as e:
+        print(f"[Dataset Setup] Error downloading from URL: {e}")
+        tmp_path.unlink(missing_ok=True)
+        return False
+
 
 def download_from_drive(drive_url_or_id: str, dest_path: Path) -> bool:
     """
@@ -31,7 +64,7 @@ def download_from_drive(drive_url_or_id: str, dest_path: Path) -> bool:
         else:
             url = f"https://drive.google.com/uc?id={drive_url_or_id}"
             output = gdown.download(url=url, output=str(dest_path), quiet=False, fuzzy=True)
-            
+
         if output and dest_path.exists() and dest_path.stat().st_size > 1000:
             print(f"[Dataset Setup] Download complete: {dest_path} ({round(dest_path.stat().st_size / (1024*1024), 2)} MB)")
             return True
@@ -46,7 +79,7 @@ def download_from_drive(drive_url_or_id: str, dest_path: Path) -> bool:
 def extract_dataset_zip(zip_path: Path, target_base_dir: Path):
     """
     Unzips dataset.zip ensuring parquet files go into backend/dataset/parquet
-    and text docs go into backend/dataset/docs.
+    and text/markdown/pdf docs go into backend/dataset/docs.
     """
     print(f"[Dataset Setup] Extracting '{zip_path}' to '{target_base_dir}'...")
     target_parquet = target_base_dir / "parquet"
@@ -59,16 +92,44 @@ def extract_dataset_zip(zip_path: Path, target_base_dir: Path):
             if member.is_dir():
                 continue
             filename = Path(member.filename).name
-            if filename.endswith(".parquet"):
+            if not filename:
+                continue
+            lower = filename.lower()
+            if lower.endswith(".parquet"):
                 dest = target_parquet / filename
                 with zf.open(member) as source, open(dest, "wb") as target:
                     target.write(source.read())
                 print(f"[Dataset Setup] Extracted Parquet: {filename}")
-            elif filename.endswith(".txt") or filename.endswith(".md"):
+            elif lower.endswith(DOC_EXTENSIONS):
                 dest = target_docs / filename
                 with zf.open(member) as source, open(dest, "wb") as target:
                     target.write(source.read())
                 print(f"[Dataset Setup] Extracted Doc: {filename}")
+
+
+def get_chroma_doc_count(chroma_dir: Path) -> int:
+    """
+    Returns the actual number of indexed vectors in ChromaDB collection 'langchain'.
+    Prevents empty chroma.sqlite3 files from being treated as populated.
+    """
+    if not chroma_dir.exists() or not any(chroma_dir.glob("*.sqlite3")):
+        return 0
+    try:
+        import chromadb
+        client = chromadb.PersistentClient(path=str(chroma_dir))
+        col = client.get_collection("langchain")
+        return int(col.count())
+    except Exception:
+        return 0
+
+
+def count_local_docs(docs_dir: Path) -> int:
+    if not docs_dir.exists():
+        return 0
+    return sum(
+        1 for p in docs_dir.rglob("*")
+        if p.is_file() and p.suffix.lower() in DOC_EXTENSIONS
+    )
 
 
 def setup_all(force: bool = False):
@@ -81,30 +142,45 @@ def setup_all(force: bool = False):
 
     # Check if dataset is already extracted and present
     has_parquet = parquet_dir.exists() and any(parquet_dir.glob("*.parquet"))
-    has_docs = docs_dir.exists() and any(docs_dir.glob("*.txt"))
+    local_doc_count = count_local_docs(docs_dir)
+    has_docs = local_doc_count > 0
 
     if has_parquet and has_docs and not force:
-        print(f"[Dataset Setup] Parquet datasets and text documentation already present in '{parquet_dir.parent}'.")
+        print(
+            f"[Dataset Setup] Parquet datasets and {local_doc_count} document(s) "
+            f"already present in '{parquet_dir.parent}'."
+        )
     else:
-        # Locate or download dataset.zip
+        # Locate or download dataset.zip (ignore Docker auto-created empty directories)
         candidate_zips = [
             PROJECT_ROOT / "dataset.zip",
             BACKEND_DIR / "dataset.zip",
             Path("/app/dataset.zip"),
-            Path("dataset.zip")
+            Path("dataset.zip"),
         ]
-        existing_zip = next((z for z in candidate_zips if z.exists() and z.stat().st_size > 1000), None)
+        existing_zip = next(
+            (z for z in candidate_zips if z.is_file() and z.stat().st_size > 1000),
+            None,
+        )
 
         if not existing_zip:
-            drive_target = os.getenv("DATASET_DRIVE_URL") or os.getenv("DATASET_DRIVE_ID")
             dest_zip = PROJECT_ROOT / "dataset.zip"
-            if drive_target:
-                success = download_from_drive(drive_target, dest_zip)
-                if success:
+            if dest_zip.is_dir():
+                # Avoid colliding with an empty directory created by Docker bind-mount
+                dest_zip = Path("/tmp/dataset.zip")
+            direct_url = os.getenv("DATASET_URL", "").strip()
+            drive_target = (os.getenv("DATASET_DRIVE_URL") or os.getenv("DATASET_DRIVE_ID") or "").strip()
+            if direct_url:
+                if download_from_url(direct_url, dest_zip):
+                    existing_zip = dest_zip
+            elif drive_target:
+                if download_from_drive(drive_target, dest_zip):
+                    existing_zip = dest_zip
+            elif DEFAULT_DATASET_RELEASE_URL:
+                if download_from_url(DEFAULT_DATASET_RELEASE_URL, dest_zip):
                     existing_zip = dest_zip
             else:
-                print("[Dataset Setup] Note: No dataset.zip found locally and DATASET_DRIVE_URL/ID not set.")
-                print("[Dataset Setup] Please provide DATASET_DRIVE_URL in .env or mount dataset.zip.")
+                print("[Dataset Setup] Note: No dataset.zip found locally and no download URL configured.")
 
         if existing_zip:
             extract_dataset_zip(existing_zip, parquet_dir.parent)
@@ -118,13 +194,19 @@ def setup_all(force: bool = False):
     except Exception as e:
         print(f"[Dataset Setup] Warning initializing DuckDB: {e}")
 
-    # Step 2: Index text documents into ChromaDB (skip if already indexed on persistent volume)
+    # Step 2: Index text/pdf documents into ChromaDB (verify actual vector count > 0)
     chroma_dir = Path(CHROMA_PERSIST_DIR)
-    chroma_exists = chroma_dir.exists() and any(chroma_dir.glob("*.sqlite3"))
-    if chroma_exists and not force:
-        print(f"\n[Step 2/2] ChromaDB vector store already populated at '{chroma_dir}'. Skipping re-indexing.")
+    chroma_count = get_chroma_doc_count(chroma_dir)
+    if chroma_count > 0 and not force:
+        print(
+            f"\n[Step 2/2] ChromaDB vector store populated with {chroma_count} chunk(s) "
+            f"at '{chroma_dir}'. Skipping re-indexing."
+        )
     else:
-        print("\n[Step 2/2] Ingesting and Vectorizing Text Documents into ChromaDB...")
+        print(
+            f"\n[Step 2/2] ChromaDB has {chroma_count} indexed chunk(s). "
+            "Ingesting and vectorizing documents into ChromaDB..."
+        )
         try:
             ingest()
         except Exception as e:

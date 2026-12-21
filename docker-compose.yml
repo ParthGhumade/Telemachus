@@ -23,7 +23,8 @@ services:
       - DATA_LLM_MODEL=${DATA_LLM_MODEL:-gemini-3.8-flash}
       - FAST_LLM_MODEL=${FAST_LLM_MODEL:-gemini-3.5-flash-lite}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-models/gemini-embedding-001}
-      # Dataset Download from Google Drive (set in .env if not mounting dataset.zip)
+      # Dataset Download (GitHub Release URL or Google Drive URL/ID if not mounting dataset.zip)
+      - DATASET_URL=${DATASET_URL:-}
       - DATASET_DRIVE_URL=${DATASET_DRIVE_URL:-}
       - DATASET_DRIVE_ID=${DATASET_DRIVE_ID:-}
       # Persistent storage paths
@@ -42,8 +43,9 @@ services:
       - ./backend/config.py:/app/backend/config.py:ro
       - ./backend/orchestrator.py:/app/backend/orchestrator.py:ro
       - ./backend/agents:/app/backend/agents:ro
-      - ./backend/dataset/docs:/app/backend/dataset/docs:ro
+      - ./backend/dataset/docs:/app/backend/dataset/docs
       - ./backend/inputpdf.py:/app/backend/inputpdf.py:ro
+      - ./backend/setup_dataset.py:/app/backend/setup_dataset.py:ro
       - ./backend/eval:/app/backend/eval
       - ./docker-entrypoint.sh:/app/docker-entrypoint.sh
     healthcheck:
