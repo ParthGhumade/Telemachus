@@ -513,6 +513,19 @@
     }
     .msg-bubble pre code { background:none; padding:0; color:#74C69D; font-size:.82rem; }
     .msg-bubble strong { font-weight:600; }
+    .msg-bubble .md-table-wrap { overflow-x:auto; margin:8px 0; }
+    .msg-bubble table {
+      width:100%; border-collapse:collapse; font-size:.88em;
+      background:rgba(255,255,255,.65); border-radius:6px; overflow:hidden;
+    }
+    .msg-bubble th, .msg-bubble td {
+      padding:7px 11px; text-align:left; border-bottom:1px solid rgba(45,106,79,.16);
+      white-space:nowrap;
+    }
+    .msg-bubble th {
+      background:rgba(116,198,157,.24); font-weight:600;
+    }
+    .msg-bubble tr:last-child td { border-bottom:none; }
 
     .msg-ts { font-size:.68rem; color:var(--text-light); padding:0 4px; }
 
@@ -1986,12 +1999,26 @@
     // Unordered list items
     t = t.replace(/^[-•] (.+)$/gm, '<li>$1</li>');
     t = t.replace(/(<li>[\s\S]*?<\/li>)/g, m => `<ul>${m}</ul>`);
-    // Paragraphs
+    // Paragraphs & GFM Markdown tables
     const blocks = t.split(/\n\n+/);
     t = blocks.map(b => {
       b = b.trim();
       if (!b) return '';
-      if (/^<(ul|ol|h[1-6]|pre|li)/.test(b)) return b;
+      if (/^<(ul|ol|h[1-6]|pre|li|table|div)/.test(b)) return b;
+      const lines = b.split('\n').map(l => l.trim()).filter(Boolean);
+      if (
+        lines.length >= 2 &&
+        lines[0].startsWith('|') &&
+        /^\|?[\s:\-|]+\|?$/.test(lines[1]) &&
+        lines[1].includes('-')
+      ) {
+        const parseRow = row => row.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+        const headers = parseRow(lines[0]);
+        const bodyRows = lines.slice(2).filter(l => l.includes('|')).map(parseRow);
+        const thead = '<thead><tr>' + headers.map(h => `<th>${h}</th>`).join('') + '</tr></thead>';
+        const tbody = '<tbody>' + bodyRows.map(r => '<tr>' + r.map(c => `<td>${c}</td>`).join('') + '</tr>').join('') + '</tbody>';
+        return `<div class="md-table-wrap"><table>${thead}${tbody}</table></div>`;
+      }
       return `<p>${b.replace(/\n/g,'<br>')}</p>`;
     }).join('\n');
     return t;
