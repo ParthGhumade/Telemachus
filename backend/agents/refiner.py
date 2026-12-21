@@ -15,13 +15,12 @@ from pathlib import Path
 
 # Add backend to path so we can import llm
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
-from llm import get_llm
+from llm import get_llm, groq_chat
 from config import FAST_LLM_MODEL, LLM_MODEL
-from google.genai import types
 from agents.utils import clean_json_response
 from agents.schema_context import build_catalog_block
 from agents.context_format import format_history_for_llm
-from agents.timing import record_step, set_agent_total
+from agents.timing import record_step, set_agent_total, record_tokens
 
 
 class DataPlan(BaseModel):
@@ -130,7 +129,12 @@ class RefinerAgent:
             self.client = None
             print(f"[RefinerAgent] Note: LLM client not configured ({e}). Running in resilient fallback mode.")
         self.model = model
-        self.system_prompt = REFINER_SYSTEM_PROMPT.format(catalog=build_catalog_block())
+        schema_json = json.dumps(RefinerOutput.model_json_schema())
+        self.system_prompt = (
+            REFINER_SYSTEM_PROMPT.format(catalog=build_catalog_block())
+            + "\n\nRespond ONLY with a valid JSON object matching this schema:\n"
+            + schema_json
+        )
 
     def _heuristic_refine(self, query: str, history: Optional[List[Any]] = None) -> RefinerOutput:
         q_lower = query.lower()
@@ -225,28 +229,28 @@ class RefinerAgent:
         record_step("refiner", "history_format", (time.perf_counter() - t0) * 1000)
         user_message = f"PRIOR CONVERSATION HISTORY:\n{history_context}\n\nCURRENT USER QUERY:\n{query}"
 
-        models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
+        models_to_try = [self.model, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
         for m in unique_models:
             t_call = time.perf_counter()
             try:
-                chat = self.client.chats.create(
+                text, usage = groq_chat(
+                    self.client,
                     model=m,
-                    config=types.GenerateContentConfig(
-                        system_instruction=self.system_prompt,
-                        response_mime_type="application/json",
-                        response_schema=RefinerOutput,
-                        temperature=0.1,
-                    ),
+                    system_prompt=self.system_prompt,
+                    user_message=user_message,
+                    temperature=0.1,
+                    json_mode=True,
                 )
-                response = chat.send_message(user_message)
                 api_ms = (time.perf_counter() - t_call) * 1000
-                record_step("refiner", f"llm_call:{m}", api_ms, status="ok", model=m)
+                record_tokens("refiner", usage)
+                record_step("refiner", f"llm_call:{m}", api_ms, status="ok", model=m, tokens=usage)
+                print(f"[RefinerAgent] tokens ({m}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
 
                 t_parse = time.perf_counter()
-                output = RefinerOutput.model_validate_json(clean_json_response(response.text))
+                output = RefinerOutput.model_validate_json(clean_json_response(text))
                 output.status = "READY"  # Guarantee READY status
                 record_step("refiner", "parse_json", (time.perf_counter() - t_parse) * 1000)
                 set_agent_total("refiner", (time.perf_counter() - t_agent) * 1000, model_used=m)

@@ -10,22 +10,33 @@ BACKEND_DIR = Path(__file__).resolve().parent
 load_dotenv(PROJECT_ROOT / ".env")
 load_dotenv(BACKEND_DIR / ".env")
 
-# Resolve API key - prefer .env file's gemini_api_key over system-level GOOGLE_API_KEY
+# Resolve API keys
 GEMINI_API_KEY = os.getenv("gemini_api_key") or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+GROQ_API_KEY = os.getenv("groq_api_key") or os.getenv("GROQ_API_KEY")
+GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
+GROQ_DATA_MODEL = os.getenv("GROQ_DATA_MODEL", "openai/gpt-oss-120b")
+GROQ_TIMEOUT_SECONDS = float(os.getenv("GROQ_TIMEOUT_SECONDS", "30"))
 
 def require_api_key():
-    """Validates that a Gemini API key is present."""
-    key = os.getenv("gemini_api_key") or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+    """Validates that a primary LLM API key (Groq or Gemini) is present."""
+    key = (
+        os.getenv("groq_api_key")
+        or os.getenv("GROQ_API_KEY")
+        or os.getenv("gemini_api_key")
+        or os.getenv("GOOGLE_API_KEY")
+        or os.getenv("GEMINI_API_KEY")
+    )
     if not key or key.startswith("PASTE_") or key.startswith("your_"):
         raise ValueError(
-            "No API key found. Please set 'gemini_api_key' or 'GOOGLE_API_KEY' in your .env file."
+            "No API key found. Please set 'groq_api_key' (or 'gemini_api_key') in your .env file."
         )
     return key
 
-# Model Configurations
-DATA_LLM_MODEL = os.getenv("DATA_LLM_MODEL") or os.getenv("LLM_MODEL", "gemini-3.8-flash")
-FAST_LLM_MODEL = os.getenv("FAST_LLM_MODEL", "gemini-3.5-flash-lite")
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.8-flash")
+# Model Configurations (Groq for LLM inference; Gemini kept for existing ChromaDB embeddings)
+DATA_LLM_MODEL = os.getenv("GROQ_DATA_MODEL", "openai/gpt-oss-120b")
+FAST_LLM_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
+LLM_MODEL = os.getenv("GROQ_DATA_MODEL", "openai/gpt-oss-120b")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001")
 
 

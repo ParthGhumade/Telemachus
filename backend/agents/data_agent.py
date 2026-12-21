@@ -14,13 +14,12 @@ from pathlib import Path
 
 # Add backend to path so we can import modules
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
-from llm import get_llm
+from llm import get_llm, groq_chat
 from config import DATA_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL
 from database import get_connection
-from google.genai import types
 from agents.utils import clean_json_response
 from agents.schema_context import build_schema_block
-from agents.timing import record_step, set_agent_total
+from agents.timing import record_step, set_agent_total, record_tokens
 
 
 class QueryResult(BaseModel):
@@ -78,7 +77,12 @@ class DataAgent:
             self.client = None
             print(f"[DataAgent] Note: LLM client not configured ({e}). Running in resilient fallback mode.")
         self.model = model
-        self.system_prompt = DATA_AGENT_SYSTEM_PROMPT.format(schema=build_schema_block())
+        schema_json = json.dumps(LLMQueryPlan.model_json_schema())
+        self.system_prompt = (
+            DATA_AGENT_SYSTEM_PROMPT.format(schema=build_schema_block())
+            + "\n\nRespond ONLY with a valid JSON object matching this schema:\n"
+            + schema_json
+        )
 
     def execute_queries(self, queries: List[QueryResult], step_prefix: str = "duckdb") -> Tuple[List[Dict[str, Any]], List[str]]:
         """
@@ -143,7 +147,7 @@ class DataAgent:
         if not self.client:
             return None
 
-        print("[DataAgent] Initiating SQL repair on flash-lite...")
+        print(f"[DataAgent] Initiating SQL repair on {FAST_LLM_MODEL}...")
         repair_prompt = f"""The following SQL query produced DuckDB execution errors:
 
 ERRORS:
@@ -157,18 +161,18 @@ Ensure all referenced tables, columns, and joins are valid."""
 
         t_rep = time.perf_counter()
         try:
-            chat = self.client.chats.create(
+            text, usage = groq_chat(
+                self.client,
                 model=FAST_LLM_MODEL,
-                config=types.GenerateContentConfig(
-                    system_instruction=self.system_prompt,
-                    response_mime_type="application/json",
-                    response_schema=LLMQueryPlan,
-                    temperature=0.0,
-                ),
+                system_prompt=self.system_prompt,
+                user_message=repair_prompt,
+                temperature=0.0,
+                json_mode=True,
             )
-            response = chat.send_message(repair_prompt)
-            repaired_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
-            record_step("data", f"sql_repair:{FAST_LLM_MODEL}", (time.perf_counter() - t_rep) * 1000, status="ok", model=FAST_LLM_MODEL)
+            record_tokens("data", usage)
+            repaired_plan = LLMQueryPlan.model_validate_json(clean_json_response(text))
+            record_step("data", f"sql_repair:{FAST_LLM_MODEL}", (time.perf_counter() - t_rep) * 1000, status="ok", model=FAST_LLM_MODEL, tokens=usage)
+            print(f"[DataAgent] repair tokens ({FAST_LLM_MODEL}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
             print(f"[DataAgent] Successfully generated repaired SQL plan ({len(repaired_plan.queries)} queries).")
             return repaired_plan
         except Exception as e:
@@ -294,14 +298,12 @@ GROUP BY day_type;"""
 
         user_prompt = f"Refined Query Plan to execute:\nRefined Query: {refined_query}\nData Plan: {data_plan}"
 
-        # Cascade sequence as requested: 3.8 flash -> 3.7 flash -> 3.6 flash -> 3.5 flash -> 3.5 flash lite
+        # Groq cascade: gpt-oss-120b -> qwen3.8-27b -> gpt-oss-20b
         models_to_try = [
             self.model,
-            "gemini-3.8-flash",
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite"
+            "openai/gpt-oss-120b",
+            "qwen/qwen3.8-27b",
+            "openai/gpt-oss-20b",
         ]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
@@ -313,20 +315,20 @@ GROUP BY day_type;"""
         for m in unique_models:
             t_call = time.perf_counter()
             try:
-                chat = self.client.chats.create(
+                text, usage = groq_chat(
+                    self.client,
                     model=m,
-                    config=types.GenerateContentConfig(
-                        system_instruction=self.system_prompt,
-                        response_mime_type="application/json",
-                        response_schema=LLMQueryPlan,
-                        temperature=0.0,
-                    ),
+                    system_prompt=self.system_prompt,
+                    user_message=user_prompt,
+                    temperature=0.0,
+                    json_mode=True,
                 )
-                response = chat.send_message(user_prompt)
                 api_ms = (time.perf_counter() - t_call) * 1000
-                record_step("data", f"llm_plan:{m}", api_ms, status="ok", model=m)
+                record_tokens("data", usage)
+                record_step("data", f"llm_plan:{m}", api_ms, status="ok", model=m, tokens=usage)
+                print(f"[DataAgent] tokens ({m}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
                 t_parse = time.perf_counter()
-                llm_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
+                llm_plan = LLMQueryPlan.model_validate_json(clean_json_response(text))
                 record_step("data", "parse_sql_plan", (time.perf_counter() - t_parse) * 1000)
                 models_used.append(m)
                 break

@@ -11,11 +11,10 @@ from pathlib import Path
 from pydantic import BaseModel
 
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
-from llm import get_llm
+from llm import get_llm, groq_chat
 from config import FAST_LLM_MODEL, LLM_MODEL
-from google.genai import types
 from agents.context_format import format_data_for_llm, format_docs_for_llm
-from agents.timing import record_step, set_agent_total
+from agents.timing import record_step, set_agent_total, record_tokens
 
 RESPONSE_AGENT_SYSTEM_PROMPT = """You are the Response Agent for the Telemachus Energy Intelligence system.
 
@@ -103,7 +102,7 @@ LIMITATIONS / CAVEATS: {limitations_str}
 
 Please produce the final grounded answer following the formatting guidelines."""
 
-        models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
+        models_to_try = [self.model, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
         seen = set()
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
@@ -111,20 +110,22 @@ Please produce the final grounded answer following the formatting guidelines."""
             for m in unique_models:
                 t_call = time.perf_counter()
                 try:
-                    chat = self.client.chats.create(
+                    text, usage = groq_chat(
+                        self.client,
                         model=m,
-                        config=types.GenerateContentConfig(
-                            system_instruction=self.system_prompt,
-                            temperature=0.1,
-                        ),
+                        system_prompt=self.system_prompt,
+                        user_message=user_prompt,
+                        temperature=0.1,
+                        json_mode=False,
                     )
-                    response = chat.send_message(user_prompt)
                     api_ms = (time.perf_counter() - t_call) * 1000
-                    if response.text and response.text.strip():
-                        record_step("response", f"llm_call:{m}", api_ms, status="ok", model=m)
+                    record_tokens("response", usage)
+                    if text and text.strip():
+                        record_step("response", f"llm_call:{m}", api_ms, status="ok", model=m, tokens=usage)
+                        print(f"[ResponseAgent] tokens ({m}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
                         set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used=m)
-                        return response.text.strip()
-                    record_step("response", f"llm_call:{m}", api_ms, status="empty", model=m)
+                        return text.strip()
+                    record_step("response", f"llm_call:{m}", api_ms, status="empty", model=m, tokens=usage)
                 except Exception as e:
                     api_ms = (time.perf_counter() - t_call) * 1000
                     record_step("response", f"llm_call:{m}", api_ms, status="error", model=m, error=str(e)[:200])

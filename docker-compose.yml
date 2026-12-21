@@ -16,8 +16,14 @@ services:
       - "8000:8000"
     environment:
       # API Keys
-      - gemini_api_key=${gemini_api_key}
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - gemini_api_key=${gemini_api_key:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - groq_api_key=${groq_api_key:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_BASE_URL=${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      - GROQ_FAST_MODEL=${GROQ_FAST_MODEL:-openai/gpt-oss-20b}
+      - GROQ_DATA_MODEL=${GROQ_DATA_MODEL:-openai/gpt-oss-120b}
+      - GROQ_TIMEOUT_SECONDS=${GROQ_TIMEOUT_SECONDS:-30}
       # Model configurations
       - LLM_MODEL=${LLM_MODEL:-gemini-3.8-flash}
       - DATA_LLM_MODEL=${DATA_LLM_MODEL:-gemini-3.8-flash}
@@ -41,6 +47,7 @@ services:
       - ./frontend:/app/frontend:ro
       - ./backend/main.py:/app/backend/main.py:ro
       - ./backend/config.py:/app/backend/config.py:ro
+      - ./backend/llm.py:/app/backend/llm.py:ro
       - ./backend/orchestrator.py:/app/backend/orchestrator.py:ro
       - ./backend/agents:/app/backend/agents:ro
       - ./backend/dataset/docs:/app/backend/dataset/docs

@@ -161,6 +161,13 @@ class Orchestrator:
             timings["models_used"] = models_used
             timings["requires_docs"] = bool(refiner_output.requires_docs)
             timings["requires_data"] = bool(refiner_output.requires_data)
+            tot_tok = timings["tokens"]
+            print(
+                f"[tokens_used] input={tot_tok['input_tokens']} | "
+                f"output={tot_tok['output_tokens']} | "
+                f"thinking={tot_tok['thinking_tokens']} | "
+                f"total={tot_tok['total_tokens']}"
+            )
             timing_logger.info(json.dumps({"event": "query_timing", "query": query[:120], **timings}))
             
             if return_details:
