@@ -66,6 +66,7 @@ STRICT SQL CONVENTIONS:
 5. Always round aggregated float results with `ROUND(..., 3)`.
 6. Provide clear, unit-descriptive column aliases (e.g. `avg_daily_kwh`, `total_consumption_kwh`, `min_temp_celsius`).
 7. Quote column names containing spaces: `"Bank holidays"`.
+8. TIME-SERIES GRANULARITY: When asked for trends, graphs, or consumption over a period longer than 60 days (e.g. "last 12 months", "in 2013", "over time") without explicitly asking for daily or hourly breakdown, ALWAYS aggregate by month using `strftime(CAST(day AS DATE), '%Y-%m') AS month` and `ORDER BY month ASC` (avoid returning 365+ daily rows). Only group by `day` for spans <= 60 days or when daily granularity is explicitly requested.
 """
 
 

@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
 
   <style>
     /* ═══════════════════════════════════════════════════════════════
@@ -526,6 +527,26 @@
       background:rgba(116,198,157,.24); font-weight:600;
     }
     .msg-bubble tr:last-child td { border-bottom:none; }
+    .chart-card {
+      margin-top:10px; padding:14px 16px;
+      background:var(--bg-chat); border:1px solid var(--border);
+      border-radius:var(--r-sm); box-shadow:0 2px 8px rgba(26,71,49,.05);
+    }
+    .chart-head {
+      display:flex; align-items:center; justify-content:space-between; gap:8px;
+      margin-bottom:10px;
+    }
+    .chart-title { font-size:.82rem; font-weight:600; color:var(--primary); }
+    .chart-switch { display:flex; gap:4px; }
+    .chart-pill {
+      padding:3px 8px; border-radius:999px; font-size:.7rem; font-weight:600;
+      background:var(--bg-alt); color:var(--text-muted); border:1px solid var(--border);
+      cursor:pointer; transition:all .15s ease;
+    }
+    .chart-pill.active, .chart-pill:hover {
+      background:var(--primary); color:#fff; border-color:var(--primary);
+    }
+    .chart-canvas-wrap { position:relative; width:100%; height:260px; }
 
     .msg-ts { font-size:.68rem; color:var(--text-light); padding:0 4px; }
 
@@ -1250,7 +1271,7 @@
       if (msg.role === 'user') {
         renderUserMsgDOM(msg.text, msg.ts, msg.id);
       } else if (msg.role === 'ai') {
-        renderAiMsgDOM(msg.text, msg.sources, msg.followups, msg.ts, msg.id);
+        renderAiMsgDOM(msg.text, msg.sources, msg.followups, msg.ts, msg.id, msg.chart);
       }
     });
     scrollBot();
@@ -1548,7 +1569,8 @@
         const text = data.response || "No response received from agent.";
         const sources = (data.sources && data.sources.length) ? data.sources : extractSourcesFromText(text);
         const followups = (data.followups && data.followups.length) ? data.followups : generateDefaultFollowups(msg);
-        return { text, sources, followups };
+        const chart = data.chart || null;
+        return { text, sources, followups, chart };
       } catch (err) {
         clearTimeout(timeoutId);
         checkBackendHealth();
@@ -1657,6 +1679,7 @@
       <div class="msg-av" aria-hidden="true">${aiAv()}</div>
       <div class="msg-body">
         <div class="msg-bubble" id="${id}-bub"></div>
+        <div id="${id}-chart"></div>
         <div class="msg-ts">${now()}</div>
         <div class="msg-acts" role="group" aria-label="Message actions">
           <button class="act-btn" onclick="copyMsg('${id}')" aria-label="Copy response" data-tip="Copy response">
@@ -1696,7 +1719,11 @@
     wrap.removeAttribute('id');
     wrap.id = id;
 
-    const aiMsg = { id, role: 'ai', text: data.text, sources: data.sources || [], followups: data.followups || [], ts: now() };
+    if (data.chart) {
+      mountChart(document.getElementById(id + '-chart'), data.chart);
+    }
+
+    const aiMsg = { id, role: 'ai', text: data.text, sources: data.sources || [], followups: data.followups || [], chart: data.chart || null, ts: now() };
     addMessageToActive(aiMsg);
 
     // Follow-up chips
@@ -1758,7 +1785,7 @@
     scrollBot();
   }
 
-  function renderAiMsgDOM(text, sources, followups, ts = now(), id = ('msg-' + Date.now())) {
+  function renderAiMsgDOM(text, sources, followups, ts = now(), id = ('msg-' + Date.now()), chart = null) {
     const el = document.createElement('div');
     el.className = 'msg ai'; el.id = id;
     el.setAttribute('aria-label','Lumen response');
@@ -1766,6 +1793,7 @@
       <div class="msg-av" aria-hidden="true">${aiAv()}</div>
       <div class="msg-body">
         <div class="msg-bubble">${md(text)}</div>
+        <div id="${id}-chart"></div>
         <div class="msg-ts">${ts}</div>
         <div class="msg-acts" role="group" aria-label="Message actions">
           <button class="act-btn" onclick="copyMsg('${id}')" aria-label="Copy response" data-tip="Copy response">
@@ -1785,7 +1813,126 @@
         <div class="chip-row">${(followups || []).map(f => `<button class="chip" onclick="useSug('${esc(f)}')">${f}</button>`).join('')}</div>
       </div>`;
     msgs().appendChild(el);
+    if (chart) {
+      mountChart(el.querySelector('#' + id + '-chart'), chart);
+    }
     scrollBot();
+  }
+
+  /* ──────────────────────────────────────────────
+     CLIENT-SIDE CHART RENDERER (Chart.js)
+  ─────────────────────────────────────────────── */
+  function formatChartLabels(rawLabels) {
+    const SHORT_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const labels = (rawLabels || []).map(l => String(l ?? ''));
+    if (!labels.length) return labels;
+
+    // 1. All monthly ISO dates (YYYY-MM-01T00:00:00 or YYYY-MM) -> "Mar 2013"
+    const allMonthlyIso = labels.every(l => /^\d{4}-\d{2}(-01)?(T00:00:00(\.0+)?Z?)?$/.test(l));
+    if (allMonthlyIso) {
+      return labels.map(l => {
+        const [y, m] = l.split('-');
+        return `${SHORT_MONTHS[parseInt(m, 10) - 1] || m} ${y}`;
+      });
+    }
+
+    // 2. Daily ISO timestamps at midnight -> "11 Feb 2012"
+    const allDailyIso = labels.every(l => /^\d{4}-\d{2}-\d{2}(T00:00:00(\.0+)?Z?)?$/.test(l));
+    if (allDailyIso) {
+      return labels.map(l => {
+        const [y, m, d] = l.slice(0, 10).split('-');
+        return `${parseInt(d, 10)} ${SHORT_MONTHS[parseInt(m, 10) - 1] || m} ${y}`;
+      });
+    }
+
+    // 3. Half-hourly slots (hh_0 .. hh_47) -> "18:00"
+    const allSlots = labels.every(l => /^hh_\d{1,2}$/i.test(l));
+    if (allSlots) {
+      return labels.map(l => {
+        const n = parseInt(l.slice(3), 10);
+        const h = String(Math.floor(n / 2)).padStart(2, '0');
+        const min = n % 2 ? '30' : '00';
+        return `${h}:${min}`;
+      });
+    }
+
+    // 4. Generic ISO timestamps with non-zero time -> "11 Feb 14:30"
+    return labels.map(l => {
+      const m = l.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/);
+      if (m) return `${parseInt(m[3], 10)} ${SHORT_MONTHS[parseInt(m[2], 10) - 1]} ${m[4]}`;
+      return l;
+    });
+  }
+
+  function mountChart(container, chartData, overrideType = null) {
+    if (!container || !chartData || typeof Chart === 'undefined') return;
+    const CHART_PALETTE = ['#1A4731', '#2D6A4F', '#40916C', '#52B788', '#74C69D', '#95D5B2', '#B7E4C7'];
+    const type = overrideType || chartData.type || 'bar';
+    const labelCount = (chartData.labels || []).length;
+    const switchTypes = type === 'scatter'
+      ? ['scatter']
+      : (labelCount > 10 ? ['line', 'bar'] : ['line', 'bar', 'doughnut']);
+    const canvasId = 'cv-' + Math.random().toString(36).slice(2, 9);
+
+    container.innerHTML = `
+      <div class="chart-card">
+        <div class="chart-head">
+          <div class="chart-title">${xss(chartData.title || 'Chart')}</div>
+          <div class="chart-switch">
+            ${switchTypes.map(t => `<button class="chart-pill${t === type ? ' active' : ''}" data-ctype="${t}">${t}</button>`).join('')}
+          </div>
+        </div>
+        <div class="chart-canvas-wrap"><canvas id="${canvasId}"></canvas></div>
+      </div>`;
+
+    container.querySelectorAll('.chart-pill').forEach(btn => {
+      btn.addEventListener('click', () => mountChart(container, chartData, btn.dataset.ctype));
+    });
+
+    const isRadial = type === 'pie' || type === 'doughnut';
+    const datasets = (chartData.datasets || []).map((ds, idx) => {
+      const color = CHART_PALETTE[idx % CHART_PALETTE.length];
+      return {
+        label: ds.label || chartData.y_label || 'Value',
+        data: ds.data || [],
+        borderColor: isRadial ? '#ffffff' : color,
+        backgroundColor: isRadial
+          ? (ds.data || []).map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length])
+          : (type === 'line' ? 'rgba(64,145,108,0.16)' : color),
+        borderWidth: isRadial ? 2 : 2.5,
+        borderRadius: type === 'bar' ? 6 : 0,
+        tension: 0.3,
+        fill: type === 'line',
+        pointRadius: type === 'line' ? 3.5 : 4,
+        pointHoverRadius: 6,
+      };
+    });
+
+    const ctx = document.getElementById(canvasId).getContext('2d');
+    const cleanLabels = formatChartLabels(chartData.labels || []);
+    new Chart(ctx, {
+      type,
+      data: { labels: cleanLabels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: isRadial || datasets.length > 1, position: 'bottom' },
+          tooltip: { mode: isRadial ? 'nearest' : 'index', intersect: false },
+        },
+        scales: isRadial ? {} : {
+          x: {
+            title: { display: Boolean(chartData.x_label), text: chartData.x_label || '' },
+            grid: { display: false },
+          },
+          y: {
+            title: { display: Boolean(chartData.y_label), text: chartData.y_label || '' },
+            grid: { color: 'rgba(45,106,79,0.1)' },
+            beginAtZero: false,
+          },
+        },
+      },
+    });
   }
 
   /* ──────────────────────────────────────────────

@@ -90,6 +90,7 @@ class QueryResponse(BaseModel):
     intent: Optional[str] = None
     sql_queries: List[str] = []
     data_rows: int = 0
+    chart: Optional[Dict[str, Any]] = None
     models_used: Optional[Dict[str, Any]] = None
     timings: Optional[Dict[str, Any]] = None
     status: str = "success"
@@ -122,6 +123,7 @@ def query_energy_intelligence(request: QueryRequest):
                 intent=result.get("intent"),
                 sql_queries=result.get("sql_queries", []),
                 data_rows=result.get("data_rows", 0),
+                chart=result.get("chart"),
                 models_used=result.get("models_used"),
                 timings=result.get("timings"),
                 status=result.get("status", "success")

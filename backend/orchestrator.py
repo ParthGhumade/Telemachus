@@ -137,13 +137,14 @@ class Orchestrator:
                 
             # 3. Response Agent
             print("\n3. Response Agent synthesizing final answer...")
-            final_answer = self.response_agent.synthesize(
+            final_answer, chart_payload = self.response_agent.synthesize(
                 original_query=query,
                 refined_query=refiner_output.refined_query or "",
                 assumptions=refiner_output.assumptions,
                 doc_evidence=doc_evidence,
                 data_results=data_results,
-                limitations=limitations
+                limitations=limitations,
+                return_chart=True
             )
             
             print("\n--- FINAL ANSWER ---")
@@ -194,6 +195,7 @@ class Orchestrator:
                     "assumptions": refiner_output.assumptions,
                     "sql_queries": sql_list,
                     "data_rows": len(data_results.get("results", [])) if data_results else 0,
+                    "chart": chart_payload,
                     "models_used": models_used,
                     "timings": timings,
                     "status": "success"

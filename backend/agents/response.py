@@ -7,7 +7,7 @@ Adheres to strict brevity, unit labeling, and citation standards.
 import json
 import sys
 import time
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Literal, Optional
 from pathlib import Path
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,17 @@ class ResponseTable(BaseModel):
     rows: List[List[str]] = Field(default_factory=list, description="Data rows matching the header columns.")
 
 
+class ChartSpec(BaseModel):
+    chart_type: Literal["line", "bar", "doughnut", "pie", "scatter"] = Field(
+        description="Best chart type: 'line' for time series/trends (dates, months, hours, slots), 'bar' for rankings/comparisons, 'pie'/'doughnut' for part-to-whole shares, 'scatter' for numeric correlation."
+    )
+    title: str = Field(description="Concise chart title.")
+    x_key: str = Field(description="Exact column name from DuckDB results to use for x-axis/labels.")
+    y_keys: List[str] = Field(description="One or more exact numeric column names from DuckDB results to plot.")
+    x_label: Optional[str] = Field(default=None, description="Human-readable x-axis label.")
+    y_label: Optional[str] = Field(default=None, description="Human-readable y-axis label with units.")
+
+
 class StructuredResponse(BaseModel):
     lead: str = Field(description="Direct 1-2 sentence answer with specific numbers and explicit units. No filler.")
     key_points: List[str] = Field(
@@ -34,10 +45,147 @@ class StructuredResponse(BaseModel):
         default=None,
         description="Structured table for rankings, comparisons, or more than 3 data points. Leave null if not needed."
     )
+    chart: Optional[ChartSpec] = Field(
+        default=None,
+        description="Include whenever the user asks for a graph/chart/plot/trend OR when DuckDB returns >= 3 plottable rows (e.g. monthly trends, rankings, group comparisons). Leave null for docs-only or single-value answers."
+    )
     citations: List[str] = Field(
         default_factory=list,
         description="Relevant source filenames (with page if available) actually used to support the answer."
     )
+
+
+def _to_float(val: Any) -> Optional[float]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    try:
+        return float(str(val).replace(",", "").strip())
+    except Exception:
+        return None
+
+
+def build_chart_payload(
+    spec: Optional[ChartSpec],
+    data_rows: Optional[List[Dict[str, Any]]],
+    original_query: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Deterministically hydrates a Chart.js-ready payload from real DuckDB rows
+    using the LLM's ChartSpec (chart type + column selection). Falls back to
+    auto-detecting columns if the user explicitly asked for a chart/graph.
+    """
+    if not data_rows or len(data_rows) < 2:
+        return None
+
+    rows = data_rows[:50]
+    all_keys = list(rows[0].keys())
+    key_map = {k.lower(): k for k in all_keys}
+
+    numeric_keys = [
+        k for k in all_keys
+        if sum(1 for r in rows if _to_float(r.get(k)) is not None) >= max(2, len(rows) // 2)
+    ]
+    if not numeric_keys:
+        return None
+
+    q_lower = (original_query or "").lower()
+    explicit_chart_ask = any(
+        w in q_lower for w in ("graph", "chart", "plot", "visual", "trend", "bar ", "line ", "pie ", "scatter", "histogram")
+    )
+
+    if spec is None:
+        if not explicit_chart_ask:
+            return None
+        non_num_keys = [k for k in all_keys if k not in numeric_keys]
+        x_key = non_num_keys[0] if non_num_keys else all_keys[0]
+        y_keys = [k for k in numeric_keys if k != x_key][:3] or [numeric_keys[0]]
+        is_time = any(t in x_key.lower() for t in ("month", "day", "date", "time", "year", "hour", "slot", "hh_"))
+        chart_type = "line" if is_time else "bar"
+        title = f"{y_keys[0].replace('_', ' ').title()} by {x_key.replace('_', ' ').title()}"
+        x_label, y_label = x_key.replace("_", " ").title(), y_keys[0].replace("_", " ").title()
+    else:
+        chart_type = spec.chart_type
+        x_key = key_map.get((spec.x_key or "").lower())
+        if not x_key:
+            non_num = [k for k in all_keys if k not in numeric_keys]
+            x_key = non_num[0] if non_num else all_keys[0]
+        resolved_y = [key_map[y.lower()] for y in (spec.y_keys or []) if y and y.lower() in key_map]
+        resolved_y = [y for y in resolved_y if y in numeric_keys]
+        y_keys = resolved_y[:3] if resolved_y else ([k for k in numeric_keys if k != x_key][:1] or [numeric_keys[0]])
+        title = (spec.title or "").strip() or f"{y_keys[0].replace('_', ' ').title()} by {x_key.replace('_', ' ').title()}"
+        x_label = spec.x_label or x_key.replace("_", " ").title()
+        y_label = spec.y_label or y_keys[0].replace("_", " ").title()
+
+    if chart_type == "scatter" and len(numeric_keys) >= 2:
+        x_num = x_key if x_key in numeric_keys else numeric_keys[0]
+        y_num = y_keys[0] if y_keys[0] != x_num else [k for k in numeric_keys if k != x_num][0]
+        points = []
+        for r in rows:
+            xv, yv = _to_float(r.get(x_num)), _to_float(r.get(y_num))
+            if xv is not None and yv is not None:
+                points.append({"x": xv, "y": yv})
+        if len(points) < 2:
+            return None
+        return {
+            "type": "scatter",
+            "title": title,
+            "x_label": x_label,
+            "y_label": y_label,
+            "labels": [],
+            "datasets": [{"label": y_label, "data": points}],
+        }
+
+    labels = [str(r.get(x_key, "")) for r in rows]
+    datasets = []
+    for yk in y_keys:
+        vals = [_to_float(r.get(yk)) for r in rows]
+        if any(v is not None for v in vals):
+            datasets.append({
+                "label": yk.replace("_", " "),
+                "data": vals,
+            })
+    if not datasets:
+        return None
+
+    # Auto-rollup daily ISO series (> 31 points) into monthly buckets so charts stay readable
+    if (
+        len(labels) > 31
+        and all(len(l) >= 10 and l[4:5] == "-" and l[7:8] == "-" for l in labels)
+    ):
+        from collections import OrderedDict
+        months = OrderedDict()
+        for idx, lbl in enumerate(labels):
+            ym = lbl[:7]
+            months.setdefault(ym, []).append(idx)
+        if len(months) >= 2:
+            rolled_labels = list(months.keys())
+            rolled_datasets = []
+            for ds in datasets:
+                use_sum = any(w in ds["label"].lower() for w in ("total", "sum", "count"))
+                rolled_vals = []
+                for idxs in months.values():
+                    pts = [ds["data"][i] for i in idxs if ds["data"][i] is not None]
+                    if not pts:
+                        rolled_vals.append(None)
+                    elif use_sum:
+                        rolled_vals.append(round(sum(pts), 3))
+                    else:
+                        rolled_vals.append(round(sum(pts) / len(pts), 3))
+                rolled_datasets.append({"label": ds["label"], "data": rolled_vals})
+            labels, datasets = rolled_labels, rolled_datasets
+            if x_label and x_label.lower() in ("date", "day"):
+                x_label = "Month"
+
+    return {
+        "type": chart_type,
+        "title": title,
+        "x_label": x_label,
+        "y_label": y_label,
+        "labels": labels,
+        "datasets": datasets,
+    }
 
 
 def render_structured_response(
@@ -103,8 +251,9 @@ RULES:
 3. Out-of-scope / distractor questions: Explicitly state when requested data does not exist and clarify what the dataset actually tracks. Never fabricate numbers or substitute unrelated metrics.
 4. `table`: Use for rankings, comparisons, or more than 3 data points. Put column units in headers. Do NOT repeat table rows in `key_points`.
 5. `key_points`: Use for concise bulleted takeaways, exhaustive documented component lists, or document-backed facts.
-6. `citations`: Include only document filenames (and page if shown) that actually support your answer. Ignore irrelevant excerpts.
-7. Grounding & brevity: Every number must come from the provided context. Keep text concise (under 200-250 words unless detailed breakdown is requested). If DATA STATUS is NO_DATA or ERROR, explain clearly without exposing stack traces.
+6. `chart`: Whenever the user asks for a graph/chart/plot/trend OR when DuckDB returns >= 3 plottable rows, populate `chart` using exact column names from the DuckDB data (`line` for time/month/day/slot series, `bar` for rankings/comparisons, `pie`/`doughnut` for shares, `scatter` for correlations).
+7. `citations`: Include only document filenames (and page if shown) that actually support your answer. Ignore irrelevant excerpts.
+8. Grounding & brevity: Every number must come from the provided context. Keep text concise (under 200-250 words unless detailed breakdown is requested). If DATA STATUS is NO_DATA or ERROR, explain clearly without exposing stack traces.
 """
 
 
@@ -129,7 +278,8 @@ class ResponseAgent:
                    assumptions: List[str], 
                    doc_evidence: Dict[str, Any], 
                    data_results: Dict[str, Any],
-                   limitations: List[str]) -> str:
+                   limitations: List[str],
+                   return_chart: bool = False):
         t_agent = time.perf_counter()
         
         # Build structured context using context_format
@@ -176,10 +326,11 @@ Please produce the final grounded answer following the formatting guidelines."""
                         sr = StructuredResponse.model_validate_json(clean_json_response(text))
                         raw_rows = data_results.get("results", []) if data_results else []
                         rendered = render_structured_response(sr, assumptions, data_rows=raw_rows)
-                        record_step("response", f"llm_call:{m}", api_ms, status="ok", model=m, tokens=usage)
+                        chart_payload = build_chart_payload(sr.chart, raw_rows, original_query=original_query)
+                        record_step("response", f"llm_call:{m}", api_ms, status="ok", model=m, tokens=usage, has_chart=bool(chart_payload))
                         print(f"[ResponseAgent] tokens ({m}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
                         set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used=m)
-                        return rendered
+                        return (rendered, chart_payload) if return_chart else rendered
                     record_step("response", f"llm_call:{m}", api_ms, status="empty", model=m, tokens=usage)
                 except Exception as e:
                     api_ms = (time.perf_counter() - t_call) * 1000
@@ -203,7 +354,9 @@ Please produce the final grounded answer following the formatting guidelines."""
                 response_parts.append(f"\n*Assumptions: {'; '.join(assumptions)}*")
             record_step("response", "fallback_format", (time.perf_counter() - t_fb) * 1000, status="fallback")
             set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used="fallback_data")
-            return "\n".join(response_parts)
+            fb_text = "\n".join(response_parts)
+            fb_chart = build_chart_payload(None, results, original_query=original_query)
+            return (fb_text, fb_chart) if return_chart else fb_text
 
         # Grounded fallback synthesis directly from retrieved RAG evidence
         sources = doc_evidence.get("sources", []) if doc_evidence else []
@@ -220,9 +373,12 @@ Please produce the final grounded answer following the formatting guidelines."""
                 response_parts.append(f"**{i+1}. `{source_name}`{page_info}{relevance_info}:**\n> {src.get('text', '').strip()}\n")
             record_step("response", "fallback_format", (time.perf_counter() - t_fb) * 1000, status="fallback")
             set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used="fallback_docs")
-            return "\n".join(response_parts)
+            fb_text = "\n".join(response_parts)
+            return (fb_text, None) if return_chart else fb_text
 
         set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used="fallback_empty")
         if limitations:
-            return f"I could not retrieve records for your query due to dataset boundaries: {'; '.join(limitations)}"
-        return "I could not find relevant documentation or dataset records answering your query."
+            msg = f"I could not retrieve records for your query due to dataset boundaries: {'; '.join(limitations)}"
+            return (msg, None) if return_chart else msg
+        msg = "I could not find relevant documentation or dataset records answering your query."
+        return (msg, None) if return_chart else msg

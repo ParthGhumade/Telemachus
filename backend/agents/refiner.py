@@ -103,6 +103,7 @@ CORE OPERATIONAL RULES:
    - "highest" / "top" -> Rank descending and limit to top 5 unless a specific count is requested.
    - "recent" -> The final 3 months of available data (December 2013 to February 2014).
    - Unspecified timeframes -> Default to the full dataset timeline (2011-11-23 to 2014-02-28).
+   - Time-series / graphs spanning > 60 days (e.g. "last 12 months", "in 2013", "over time") without explicit daily/hourly request -> Set `group_by: ["month"]` (monthly aggregation), NOT `["day"]`.
    - Future dates (e.g. 2025 forecast) -> Mark as historical data limitation in assumptions; dataset concludes Feb 2014.
 
 3. MULTI-PART & MULTI-TOPIC DECOMPOSITION:
