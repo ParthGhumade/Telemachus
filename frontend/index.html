@@ -514,6 +514,12 @@
     }
     .msg-bubble pre code { background:none; padding:0; color:#74C69D; font-size:.82rem; }
     .msg-bubble strong { font-weight:600; }
+    .thought-note {
+      display:inline-flex; align-items:center; gap:5px;
+      font-size:.73rem; font-weight:500; color:var(--text-muted);
+      margin-bottom:4px; padding:1px 4px;
+    }
+    .t-timer { font-variant-numeric:tabular-nums; opacity:.85; }
     .msg-bubble .md-table-wrap { overflow-x:auto; margin:8px 0; }
     .msg-bubble table {
       width:100%; border-collapse:collapse; font-size:.88em;
@@ -1271,7 +1277,7 @@
       if (msg.role === 'user') {
         renderUserMsgDOM(msg.text, msg.ts, msg.id);
       } else if (msg.role === 'ai') {
-        renderAiMsgDOM(msg.text, msg.sources, msg.followups, msg.ts, msg.id, msg.chart);
+        renderAiMsgDOM(msg.text, msg.sources, msg.followups, msg.ts, msg.id, msg.chart, msg.thoughtSec);
       }
     });
     scrollBot();
@@ -1570,7 +1576,8 @@
         const sources = (data.sources && data.sources.length) ? data.sources : extractSourcesFromText(text);
         const followups = (data.followups && data.followups.length) ? data.followups : generateDefaultFollowups(msg);
         const chart = data.chart || null;
-        return { text, sources, followups, chart };
+        const timings = data.timings || null;
+        return { text, sources, followups, chart, timings };
       } catch (err) {
         clearTimeout(timeoutId);
         checkBackendHealth();
@@ -1590,6 +1597,7 @@
     setGenUI(true);
 
     const tid = 'think-' + Date.now();
+    const tStart = performance.now();
     showThinking(tid);
 
     let data = null, errMsg = null;
@@ -1600,6 +1608,7 @@
       console.error('Agent query error:', e);
     }
 
+    const clientSec = (performance.now() - tStart) / 1000;
     removeThinking(tid);
     if (!generating) return;
 
@@ -1610,6 +1619,8 @@
       return;
     }
 
+    const serverMs = data.timings && typeof data.timings.overall_ms === 'number' ? data.timings.overall_ms : null;
+    data.thoughtSec = serverMs !== null ? (serverMs / 1000) : clientSec;
     await streamReply(data);
 
     if (generating) {
@@ -1659,12 +1670,30 @@
         <div class="t-dots" aria-hidden="true">
           <div class="t-dot"></div><div class="t-dot"></div><div class="t-dot"></div>
         </div>
-        <span class="t-label">Thinking…</span>
+        <span class="t-label">Thinking… <span class="t-timer" id="${id}-sec">(0s)</span></span>
       </div>`;
     msgs().appendChild(el);
     scrollBot();
+    const startMs = performance.now();
+    el._timerId = setInterval(() => {
+      const span = document.getElementById(id + '-sec');
+      if (!span) { clearInterval(el._timerId); return; }
+      const secs = Math.floor((performance.now() - startMs) / 1000);
+      span.textContent = `(${secs}s)`;
+    }, 1000);
   }
-  function removeThinking(id) { document.getElementById(id)?.remove(); }
+  function removeThinking(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el._timerId) clearInterval(el._timerId);
+    el.remove();
+  }
+
+  function formatThoughtNote(thoughtSec) {
+    if (typeof thoughtSec !== 'number' || !isFinite(thoughtSec) || thoughtSec < 0) return '';
+    const rounded = thoughtSec < 10 ? thoughtSec.toFixed(1) : String(Math.round(thoughtSec));
+    return `<div class="thought-note">Thought for ${rounded}s</div>`;
+  }
 
   /* ──────────────────────────────────────────────
      STREAMING RESPONSE
@@ -1678,6 +1707,7 @@
     wrap.innerHTML = `
       <div class="msg-av" aria-hidden="true">${aiAv()}</div>
       <div class="msg-body">
+        ${formatThoughtNote(data.thoughtSec)}
         <div class="msg-bubble" id="${id}-bub"></div>
         <div id="${id}-chart"></div>
         <div class="msg-ts">${now()}</div>
@@ -1723,7 +1753,7 @@
       mountChart(document.getElementById(id + '-chart'), data.chart);
     }
 
-    const aiMsg = { id, role: 'ai', text: data.text, sources: data.sources || [], followups: data.followups || [], chart: data.chart || null, ts: now() };
+    const aiMsg = { id, role: 'ai', text: data.text, sources: data.sources || [], followups: data.followups || [], chart: data.chart || null, thoughtSec: data.thoughtSec ?? null, ts: now() };
     addMessageToActive(aiMsg);
 
     // Follow-up chips
@@ -1785,13 +1815,14 @@
     scrollBot();
   }
 
-  function renderAiMsgDOM(text, sources, followups, ts = now(), id = ('msg-' + Date.now()), chart = null) {
+  function renderAiMsgDOM(text, sources, followups, ts = now(), id = ('msg-' + Date.now()), chart = null, thoughtSec = null) {
     const el = document.createElement('div');
     el.className = 'msg ai'; el.id = id;
     el.setAttribute('aria-label','Lumen response');
     el.innerHTML = `
       <div class="msg-av" aria-hidden="true">${aiAv()}</div>
       <div class="msg-body">
+        ${formatThoughtNote(thoughtSec)}
         <div class="msg-bubble">${md(text)}</div>
         <div id="${id}-chart"></div>
         <div class="msg-ts">${ts}</div>
