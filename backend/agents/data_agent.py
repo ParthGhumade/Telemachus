@@ -7,6 +7,7 @@ Includes accurate schema context, few-shot examples, and a self-correcting repai
 import json
 import sys
 import re
+import time
 from typing import List, Dict, Any, Optional, Tuple
 from pydantic import BaseModel, Field
 from pathlib import Path
@@ -19,6 +20,7 @@ from database import get_connection
 from google.genai import types
 from agents.utils import clean_json_response
 from agents.schema_context import build_schema_block
+from agents.timing import record_step, set_agent_total
 
 
 class QueryResult(BaseModel):
@@ -78,16 +80,19 @@ class DataAgent:
         self.model = model
         self.system_prompt = DATA_AGENT_SYSTEM_PROMPT.format(schema=build_schema_block())
 
-    def execute_queries(self, queries: List[QueryResult]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    def execute_queries(self, queries: List[QueryResult], step_prefix: str = "duckdb") -> Tuple[List[Dict[str, Any]], List[str]]:
         """
         Executes a list of queries against DuckDB.
         Returns a tuple of (combined_records, error_messages).
         """
+        t_conn = time.perf_counter()
         conn = get_connection(read_only=True)
+        record_step("data", f"{step_prefix}_connect", (time.perf_counter() - t_conn) * 1000)
         combined_results = []
         errors = []
 
-        for q in queries:
+        for idx, q in enumerate(queries):
+            t_q = time.perf_counter()
             try:
                 # Execute SQL with DuckDB (bounded to 100 rows per query for safety)
                 result_df = conn.execute(q.sql).fetchdf()
@@ -103,12 +108,30 @@ class DataAgent:
                         elif str(v) == 'nan' or (isinstance(v, float) and v != v):
                             r[k] = None
                 combined_results.extend(records)
+                record_step(
+                    "data",
+                    f"{step_prefix}_query[{idx}]",
+                    (time.perf_counter() - t_q) * 1000,
+                    status="ok",
+                    rows=len(records),
+                    purpose=q.purpose[:80],
+                )
             except Exception as e:
                 err_msg = f"SQL error on query '{q.purpose}': {e}"
                 print(f"[DataAgent] {err_msg} | SQL: {q.sql}")
                 errors.append(err_msg)
+                record_step(
+                    "data",
+                    f"{step_prefix}_query[{idx}]",
+                    (time.perf_counter() - t_q) * 1000,
+                    status="error",
+                    purpose=q.purpose[:80],
+                    error=str(e)[:200],
+                )
 
+        t_close = time.perf_counter()
         conn.close()
+        record_step("data", f"{step_prefix}_close", (time.perf_counter() - t_close) * 1000)
         return combined_results, errors
 
     def _repair_queries(self, failed_queries: List[QueryResult], error_messages: List[str]) -> Optional[LLMQueryPlan]:
@@ -132,6 +155,7 @@ ORIGINAL QUERIES:
 Please fix the SQL queries to be fully compliant with the DuckDB schema and rules provided.
 Ensure all referenced tables, columns, and joins are valid."""
 
+        t_rep = time.perf_counter()
         try:
             chat = self.client.chats.create(
                 model=FAST_LLM_MODEL,
@@ -144,9 +168,11 @@ Ensure all referenced tables, columns, and joins are valid."""
             )
             response = chat.send_message(repair_prompt)
             repaired_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
+            record_step("data", f"sql_repair:{FAST_LLM_MODEL}", (time.perf_counter() - t_rep) * 1000, status="ok", model=FAST_LLM_MODEL)
             print(f"[DataAgent] Successfully generated repaired SQL plan ({len(repaired_plan.queries)} queries).")
             return repaired_plan
         except Exception as e:
+            record_step("data", f"sql_repair:{FAST_LLM_MODEL}", (time.perf_counter() - t_rep) * 1000, status="error", model=FAST_LLM_MODEL, error=str(e)[:200])
             print(f"[DataAgent] SQL repair loop failed: {e}")
             return None
 
@@ -234,14 +260,18 @@ GROUP BY day_type;"""
         return []
 
     def analyze(self, refined_query: str, data_plan: Any) -> DataAgentOutput:
+        t_agent = time.perf_counter()
         if not self.client:
             try:
                 self.client = get_llm()
             except Exception as e:
                 # Still try heuristic queries before giving up
+                t_h = time.perf_counter()
                 fallback_q = self._heuristic_queries(refined_query)
+                record_step("data", "heuristic_queries", (time.perf_counter() - t_h) * 1000, status="fallback")
                 if fallback_q:
                     results, errors = self.execute_queries(fallback_q)
+                    set_agent_total("data", (time.perf_counter() - t_agent) * 1000, models_used=["heuristic_only"])
                     return DataAgentOutput(
                         status="SUCCESS" if results else "NO_DATA",
                         queries=fallback_q,
@@ -251,6 +281,7 @@ GROUP BY day_type;"""
                         errors=errors,
                         models_used=["heuristic_only"]
                     )
+                set_agent_total("data", (time.perf_counter() - t_agent) * 1000, models_used=[])
                 return DataAgentOutput(
                     status="NO_DATA",
                     queries=[],
@@ -280,6 +311,7 @@ GROUP BY day_type;"""
         models_used = []
 
         for m in unique_models:
+            t_call = time.perf_counter()
             try:
                 chat = self.client.chats.create(
                     model=m,
@@ -291,14 +323,25 @@ GROUP BY day_type;"""
                     ),
                 )
                 response = chat.send_message(user_prompt)
+                api_ms = (time.perf_counter() - t_call) * 1000
+                record_step("data", f"llm_plan:{m}", api_ms, status="ok", model=m)
+                t_parse = time.perf_counter()
                 llm_plan = LLMQueryPlan.model_validate_json(clean_json_response(response.text))
+                record_step("data", "parse_sql_plan", (time.perf_counter() - t_parse) * 1000)
                 models_used.append(m)
                 break
             except Exception as e:
+                api_ms = (time.perf_counter() - t_call) * 1000
+                record_step("data", f"llm_plan:{m}", api_ms, status="error", model=m, error=str(e)[:200])
                 last_error = e
                 print(f"[DataAgent] Warning: SQL planning failed with {m} ({e})")
 
-        queries_to_run = llm_plan.queries if (llm_plan and llm_plan.queries) else self._heuristic_queries(refined_query)
+        if llm_plan and llm_plan.queries:
+            queries_to_run = llm_plan.queries
+        else:
+            t_h = time.perf_counter()
+            queries_to_run = self._heuristic_queries(refined_query)
+            record_step("data", "heuristic_queries", (time.perf_counter() - t_h) * 1000, status="fallback", count=len(queries_to_run))
         timeline_ack = llm_plan.timeline_acknowledgement if llm_plan else None
 
         if queries_to_run:
@@ -309,7 +352,7 @@ GROUP BY day_type;"""
                 repaired_plan = self._repair_queries(queries_to_run, exec_errors)
                 if repaired_plan and repaired_plan.queries:
                     models_used.append(f"{FAST_LLM_MODEL} (repair)")
-                    repaired_results, repaired_errors = self.execute_queries(repaired_plan.queries)
+                    repaired_results, repaired_errors = self.execute_queries(repaired_plan.queries, step_prefix="duckdb_repair")
                     if repaired_results:
                         results = repaired_results
                         queries_to_run = repaired_plan.queries
@@ -317,6 +360,7 @@ GROUP BY day_type;"""
 
             status = "SUCCESS" if results else ("ERROR" if exec_errors else "NO_DATA")
             limitations = [timeline_ack] if timeline_ack else []
+            set_agent_total("data", (time.perf_counter() - t_agent) * 1000, models_used=models_used, row_count=len(results), status=status)
             return DataAgentOutput(
                 status=status,
                 queries=queries_to_run,
@@ -328,6 +372,7 @@ GROUP BY day_type;"""
             )
 
         print(f"[DataAgent ERROR] All LLM models failed and no heuristic matched: {last_error}")
+        set_agent_total("data", (time.perf_counter() - t_agent) * 1000, models_used=models_used, row_count=0, status="ERROR")
         return DataAgentOutput(
             status="ERROR",
             queries=[],

@@ -1,12 +1,14 @@
 import os
 import sys
 import glob
+import time
 from pathlib import Path
 from dotenv import load_dotenv
 
 # Add parent directory to path for config imports
 sys.path.append(str(Path(__file__).resolve().parent))
 from config import EMBEDDING_MODEL, CHROMA_PERSIST_DIR, GEMINI_API_KEY, DOCS_DIR
+from agents.timing import record_step
 
 load_dotenv()
 
@@ -189,9 +191,28 @@ class DocsAgent:
         """
         Retrieves relevant document chunks and returns structured JSON evidence.
         """
+        t_search = time.perf_counter()
         try:
             results = self.db.similarity_search_with_score(query, k=k)
+            record_step(
+                "docs",
+                "chroma_similarity_search",
+                (time.perf_counter() - t_search) * 1000,
+                status="ok",
+                k=k,
+                hits=len(results),
+                query=query[:80],
+            )
         except Exception as e:
+            record_step(
+                "docs",
+                "chroma_similarity_search",
+                (time.perf_counter() - t_search) * 1000,
+                status="error",
+                k=k,
+                query=query[:80],
+                error=str(e)[:200],
+            )
             print(f"[DocsAgent] Error querying ChromaDB: {e}")
             return {"sources": []}
 

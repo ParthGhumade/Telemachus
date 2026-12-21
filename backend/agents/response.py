@@ -5,6 +5,7 @@ Adheres to strict brevity, unit labeling, and citation standards.
 """
 
 import sys
+import time
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ from llm import get_llm
 from config import FAST_LLM_MODEL, LLM_MODEL
 from google.genai import types
 from agents.context_format import format_data_for_llm, format_docs_for_llm
+from agents.timing import record_step, set_agent_total
 
 RESPONSE_AGENT_SYSTEM_PROMPT = """You are the Response Agent for the Telemachus Energy Intelligence system.
 
@@ -78,10 +80,13 @@ class ResponseAgent:
                    doc_evidence: Dict[str, Any], 
                    data_results: Dict[str, Any],
                    limitations: List[str]) -> str:
+        t_agent = time.perf_counter()
         
         # Build structured context using context_format
+        t_fmt = time.perf_counter()
         formatted_data = format_data_for_llm(data_results)
         formatted_docs = format_docs_for_llm(doc_evidence)
+        record_step("response", "context_format", (time.perf_counter() - t_fmt) * 1000)
         assumptions_str = "; ".join(assumptions) if assumptions else "None"
         limitations_str = "; ".join(limitations) if limitations else "None"
 
@@ -104,6 +109,7 @@ Please produce the final grounded answer following the formatting guidelines."""
 
         if self.client:
             for m in unique_models:
+                t_call = time.perf_counter()
                 try:
                     chat = self.client.chats.create(
                         model=m,
@@ -113,12 +119,19 @@ Please produce the final grounded answer following the formatting guidelines."""
                         ),
                     )
                     response = chat.send_message(user_prompt)
+                    api_ms = (time.perf_counter() - t_call) * 1000
                     if response.text and response.text.strip():
+                        record_step("response", f"llm_call:{m}", api_ms, status="ok", model=m)
+                        set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used=m)
                         return response.text.strip()
+                    record_step("response", f"llm_call:{m}", api_ms, status="empty", model=m)
                 except Exception as e:
+                    api_ms = (time.perf_counter() - t_call) * 1000
+                    record_step("response", f"llm_call:{m}", api_ms, status="error", model=m, error=str(e)[:200])
                     print(f"[ResponseAgent] Warning during LLM generation with {m}: {e}")
 
         # Grounded fallback synthesis directly from analytical dataset results
+        t_fb = time.perf_counter()
         results = data_results.get("results", []) if data_results else []
         if results:
             response_parts = [
@@ -132,6 +145,8 @@ Please produce the final grounded answer following the formatting guidelines."""
                 response_parts.append("| " + " | ".join(str(row.get(h, '')) for h in headers) + " |")
             if assumptions:
                 response_parts.append(f"\n*Assumptions: {'; '.join(assumptions)}*")
+            record_step("response", "fallback_format", (time.perf_counter() - t_fb) * 1000, status="fallback")
+            set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used="fallback_data")
             return "\n".join(response_parts)
 
         # Grounded fallback synthesis directly from retrieved RAG evidence
@@ -147,8 +162,11 @@ Please produce the final grounded answer following the formatting guidelines."""
                 page_info = f" (Page {src.get('page')})" if src.get('page') else ""
                 relevance_info = f" [Relevance: {src.get('relevance', 0):.0%}]"
                 response_parts.append(f"**{i+1}. `{source_name}`{page_info}{relevance_info}:**\n> {src.get('text', '').strip()}\n")
+            record_step("response", "fallback_format", (time.perf_counter() - t_fb) * 1000, status="fallback")
+            set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used="fallback_docs")
             return "\n".join(response_parts)
 
+        set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used="fallback_empty")
         if limitations:
             return f"I could not retrieve records for your query due to dataset boundaries: {'; '.join(limitations)}"
         return "I could not find relevant documentation or dataset records answering your query."

@@ -6,6 +6,7 @@ Eliminates clarifying questions in favor of deterministic standard defaults and 
 """
 
 import json
+import time
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
@@ -20,6 +21,7 @@ from google.genai import types
 from agents.utils import clean_json_response
 from agents.schema_context import build_catalog_block
 from agents.context_format import format_history_for_llm
+from agents.timing import record_step, set_agent_total
 
 
 class DataPlan(BaseModel):
@@ -210,10 +212,17 @@ class RefinerAgent:
         )
 
     def refine(self, query: str, history: Optional[List[Any]] = None) -> RefinerOutput:
+        t_agent = time.perf_counter()
         if not self.client:
-            return self._heuristic_refine(query, history)
+            t0 = time.perf_counter()
+            out = self._heuristic_refine(query, history)
+            record_step("refiner", "heuristic_fallback", (time.perf_counter() - t0) * 1000, status="fallback")
+            set_agent_total("refiner", (time.perf_counter() - t_agent) * 1000, model_used="heuristic_only")
+            return out
 
+        t0 = time.perf_counter()
         history_context = format_history_for_llm(history)
+        record_step("refiner", "history_format", (time.perf_counter() - t0) * 1000)
         user_message = f"PRIOR CONVERSATION HISTORY:\n{history_context}\n\nCURRENT USER QUERY:\n{query}"
 
         models_to_try = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview"]
@@ -221,6 +230,7 @@ class RefinerAgent:
         unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
 
         for m in unique_models:
+            t_call = time.perf_counter()
             try:
                 chat = self.client.chats.create(
                     model=m,
@@ -232,11 +242,23 @@ class RefinerAgent:
                     ),
                 )
                 response = chat.send_message(user_message)
+                api_ms = (time.perf_counter() - t_call) * 1000
+                record_step("refiner", f"llm_call:{m}", api_ms, status="ok", model=m)
+
+                t_parse = time.perf_counter()
                 output = RefinerOutput.model_validate_json(clean_json_response(response.text))
                 output.status = "READY"  # Guarantee READY status
+                record_step("refiner", "parse_json", (time.perf_counter() - t_parse) * 1000)
+                set_agent_total("refiner", (time.perf_counter() - t_agent) * 1000, model_used=m)
                 return output
             except Exception as e:
+                api_ms = (time.perf_counter() - t_call) * 1000
+                record_step("refiner", f"llm_call:{m}", api_ms, status="error", model=m, error=str(e)[:200])
                 print(f"[RefinerAgent] Warning: LLM refinement failed with {m} ({e})")
 
         print("[RefinerAgent] Falling back to direct intent routing heuristic.")
-        return self._heuristic_refine(query, history)
+        t_fb = time.perf_counter()
+        out = self._heuristic_refine(query, history)
+        record_step("refiner", "heuristic_fallback", (time.perf_counter() - t_fb) * 1000, status="fallback")
+        set_agent_total("refiner", (time.perf_counter() - t_agent) * 1000, model_used="heuristic_fallback")
+        return out
