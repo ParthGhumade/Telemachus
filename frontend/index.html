@@ -323,26 +323,6 @@
       padding:10px 12px;
       border-top:1px solid var(--border);
     }
-    .sb-disclaimer {
-      margin-bottom: 10px;
-      padding: 8px 10px;
-      background: var(--accent-pale);
-      border: 1px solid var(--border);
-      border-radius: var(--r-sm);
-      font-size: .72rem;
-      line-height: 1.38;
-      color: var(--text-muted);
-      display: flex;
-      align-items: flex-start;
-      gap: 6px;
-    }
-    .sb-disclaimer-icon {
-      flex-shrink: 0;
-      width: 14px;
-      height: 14px;
-      margin-top: 1px;
-      color: var(--secondary);
-    }
     .sb-new-btn {
       width:100%; padding:9px;
       background:var(--primary); color:#fff;
@@ -1007,14 +987,6 @@
         <div class="sb-list" role="list"></div>
 
         <div class="sb-foot">
-          <div class="sb-disclaimer" role="note" aria-label="AI response disclaimer">
-            <svg class="sb-disclaimer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="16" x2="12" y2="12"/>
-              <line x1="12" y1="8" x2="12.01" y2="8"/>
-            </svg>
-            <span>The current responses are not from our RAG pipeline, it is AI generated.</span>
-          </div>
           <button class="sb-new-btn" onclick="confirmNew()" aria-label="New conversation">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             New conversation
@@ -1454,17 +1426,11 @@
     ? window.location.origin
     : 'http://localhost:8000';
 
-  let backendConnected = false;
-
   async function checkBackendHealth() {
     const statusEl = document.querySelector('.hdr-status');
     try {
-      const res = await fetch(`${API_BASE}/api/health`, {
-        method: 'GET',
-        headers: { 'Bypass-Tunnel-Reminder': 'true' }
-      });
+      const res = await fetch(`${API_BASE}/api/health`, { method: 'GET' });
       if (res.ok) {
-        backendConnected = true;
         if (statusEl) {
           statusEl.innerHTML = `<span class="status-dot" style="background:#2D8A4E;box-shadow:0 0 6px #74C69D" aria-hidden="true"></span> Telemachus Multi-Agent API · Connected`;
         }
@@ -1473,7 +1439,6 @@
     } catch(err) {
       // Backend not yet reachable
     }
-    backendConnected = false;
     if (statusEl) {
       statusEl.innerHTML = `<span class="status-dot" style="background:#E67E22;animation:none" aria-hidden="true"></span> Disconnected from Agent API`;
     }
@@ -1483,48 +1448,6 @@
   // Ping backend on boot and every 25 seconds
   setTimeout(checkBackendHealth, 400);
   setInterval(checkBackendHealth, 25000);
-
-  function extractSourcesFromText(txt) {
-    if (!txt) return [];
-    const pattern = /\*\*(\d+)\.\s*`([^`]+)`(?:\s*\(([^)]+)\))?(?:\s*\[Relevance:\s*(\d+)%\])?:\*\*\s*([\s\S]*?)(?=(?:\n\*\*\d+\.|$))/g;
-    const sources = [];
-    let m;
-    while ((m = pattern.exec(txt)) !== null) {
-      const title = m[2] + (m[3] ? ` (${m[3]})` : '');
-      const relevance = m[4] ? parseInt(m[4], 10) / 100 : undefined;
-      const snippet = (m[5] || '').replace(/^>\s*/gm, '').trim();
-      sources.push({ title, relevance, text: snippet });
-    }
-    return sources;
-  }
-
-  function generateDefaultFollowups(msg) {
-    const q = (msg || '').toLowerCase();
-    if (q.includes('peak') || q.includes('hour')) {
-      return [
-        "Which 5 households had the highest daily consumption?",
-        "What is the average consumption for Standard vs Time of Use tariffs?",
-        "How does weather correlate with peak energy usage?"
-      ];
-    } else if (q.includes('household') || q.includes('highest') || q.includes('tariff')) {
-      return [
-        "What was the average energy consumption on the coldest day in London?",
-        "How does consumption vary across ACORN socio-economic groups?",
-        "What are the top recommended energy conservation measures?"
-      ];
-    } else if (q.includes('conservation') || q.includes('measure') || q.includes('efficiency')) {
-      return [
-        "What are the peak hours for residential electricity consumption in the UK?",
-        "How does the energy whitepaper technically define outliers?",
-        "What was the average consumption on the coldest day recorded?"
-      ];
-    }
-    return [
-      "What are the peak hours for residential electricity consumption in the UK?",
-      "Which 5 households recorded the highest daily consumption?",
-      "What is the average consumption for Standard vs Time of Use tariffs?"
-    ];
-  }
 
   const AgentAPI = {
     async query(msg) {
@@ -1547,10 +1470,7 @@
 
         const res = await fetch(`${API_BASE}/api/query`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Bypass-Tunnel-Reminder': 'true'
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query: msg, history: historyPayload }),
           signal: controller.signal
         });
@@ -1573,8 +1493,8 @@
         }
 
         const text = data.response || "No response received from agent.";
-        const sources = (data.sources && data.sources.length) ? data.sources : extractSourcesFromText(text);
-        const followups = (data.followups && data.followups.length) ? data.followups : generateDefaultFollowups(msg);
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+        const followups = Array.isArray(data.followups) ? data.followups : [];
         const chart = data.chart || null;
         const timings = data.timings || null;
         return { text, sources, followups, chart, timings };
