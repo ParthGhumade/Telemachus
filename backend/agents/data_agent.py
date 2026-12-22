@@ -67,6 +67,7 @@ STRICT SQL CONVENTIONS:
 6. Provide clear, unit-descriptive column aliases (e.g. `avg_daily_kwh`, `total_consumption_kwh`, `min_temp_celsius`).
 7. Quote column names containing spaces: `"Bank holidays"`.
 8. TIME-SERIES GRANULARITY: When asked for trends, graphs, or consumption over a period longer than 60 days (e.g. "last 12 months", "in 2013", "over time") without explicitly asking for daily or hourly breakdown, ALWAYS aggregate by month using `strftime(CAST(day AS DATE), '%Y-%m') AS month` and `ORDER BY month ASC` (avoid returning 365+ daily rows). Only group by `day` for spans <= 60 days or when daily granularity is explicitly requested.
+9. OVERLAPPING / POLYLINE / MULTI-LINE COMPARISONS: When asked for a "polyline", "multi-line", "overlapping" graph, or to compare two or more years, tariffs, or groups over the same period (e.g. "polyline graph of monthly consumption of past 3 yrs", "last year vs this year monthly", "Std vs ToU across months/hours"), return a shared x-axis column (e.g. `month` 1-12 or `slot`), a series column (e.g. `year`, `stdorToU`, `Acorn_grouped`), and the numeric metric (e.g. `avg_daily_kwh`), ordered by `year ASC, month ASC` so they plot as overlapping lines.
 """
 
 

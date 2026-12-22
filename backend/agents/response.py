@@ -26,11 +26,15 @@ class ResponseTable(BaseModel):
 
 class ChartSpec(BaseModel):
     chart_type: Literal["line", "bar", "doughnut", "pie", "scatter"] = Field(
-        description="Best chart type: 'line' for time series/trends (dates, months, hours, slots), 'bar' for rankings/comparisons, 'pie'/'doughnut' for part-to-whole shares, 'scatter' for numeric correlation."
+        description="Best chart type: 'line' for time series/trends/multi-line overlaps (dates, months, hours, slots, YoY comparisons), 'bar' for rankings/comparisons, 'pie'/'doughnut' for part-to-whole shares, 'scatter' for numeric correlation."
     )
     title: str = Field(description="Concise chart title.")
-    x_key: str = Field(description="Exact column name from DuckDB results to use for x-axis/labels.")
-    y_keys: List[str] = Field(description="One or more exact numeric column names from DuckDB results to plot.")
+    x_key: str = Field(description="Exact column name from DuckDB results to use for x-axis/labels (e.g. 'month', 'month_num', 'slot').")
+    y_keys: List[str] = Field(description="One or more exact numeric column names from DuckDB results to plot (use multiple columns for wide-format multi-line charts).")
+    series_key: Optional[str] = Field(
+        default=None,
+        description="Optional exact column name to split/pivot into separate overlapping lines/series on the same x-axis (e.g. 'year', 'tariff_type', 'stdorToU', 'Acorn_grouped') when rows are in long format."
+    )
     x_label: Optional[str] = Field(default=None, description="Human-readable x-axis label.")
     y_label: Optional[str] = Field(default=None, description="Human-readable y-axis label with units.")
 
@@ -137,6 +141,49 @@ def build_chart_payload(
             "datasets": [{"label": y_label, "data": points}],
         }
 
+    series_key = key_map.get((spec.series_key or "").lower()) if spec and spec.series_key else None
+    if series_key and series_key == x_key:
+        series_key = None
+
+    # Auto-detect long-format series column when x_key repeats (e.g. month + year + avg_daily_kwh)
+    if not series_key and chart_type in ("line", "bar"):
+        raw_x_vals = [str(r.get(x_key, "")) for r in rows]
+        if len(raw_x_vals) > len(set(raw_x_vals)):
+            candidates = [k for k in all_keys if k != x_key and k not in y_keys]
+            for c in candidates:
+                distinct = {str(r.get(c, "")) for r in rows}
+                if 2 <= len(distinct) <= 6:
+                    series_key = c
+                    break
+
+    if series_key and y_keys:
+        from collections import OrderedDict
+        y_col = y_keys[0]
+        # Preserve encounter order (or sort numeric/sortable x keys naturally)
+        x_order = list(OrderedDict.fromkeys(str(r.get(x_key, "")) for r in rows))
+        try:
+            x_order = sorted(x_order, key=lambda v: float(v))
+        except ValueError:
+            pass
+        series_map: Dict[str, Dict[str, Optional[float]]] = OrderedDict()
+        for r in rows:
+            s_val = str(r.get(series_key, ""))
+            x_val = str(r.get(x_key, ""))
+            series_map.setdefault(s_val, {})[x_val] = _to_float(r.get(y_col))
+        datasets = [
+            {"label": s_name, "data": [pts.get(xl) for xl in x_order]}
+            for s_name, pts in series_map.items()
+        ]
+        if datasets and len(datasets) >= 2:
+            return {
+                "type": chart_type,
+                "title": title,
+                "x_label": x_label,
+                "y_label": y_label,
+                "labels": x_order,
+                "datasets": datasets,
+            }
+
     labels = [str(r.get(x_key, "")) for r in rows]
     datasets = []
     for yk in y_keys:
@@ -177,6 +224,37 @@ def build_chart_payload(
             labels, datasets = rolled_labels, rolled_datasets
             if x_label and x_label.lower() in ("date", "day"):
                 x_label = "Month"
+
+    # Auto-split YYYY-MM series spanning multiple years into overlapping yearly lines
+    # when the user asks for a polyline / multi-line / overlapping / YoY comparison
+    wants_polyline = any(
+        w in q_lower for w in ("polyline", "multi-line", "multiline", "multi line", "overlap", "yoy", "year over year", "compare")
+    )
+    if (
+        wants_polyline
+        and chart_type == "line"
+        and len(datasets) == 1
+        and len(labels) > 12
+        and all(len(l) >= 7 and l[4:5] == "-" and l[:4].isdigit() and l[5:7].isdigit() for l in labels)
+    ):
+        from collections import OrderedDict
+        years_map: Dict[str, Dict[str, Optional[float]]] = OrderedDict()
+        for idx, lbl in enumerate(labels):
+            yr, mo = lbl[:4], str(int(lbl[5:7]))
+            years_map.setdefault(yr, {})[mo] = datasets[0]["data"][idx]
+        if len(years_map) >= 2:
+            months_axis = [str(m) for m in range(1, 13)]
+            return {
+                "type": "line",
+                "title": title,
+                "x_label": "Month",
+                "y_label": y_label,
+                "labels": months_axis,
+                "datasets": [
+                    {"label": yr, "data": [pts.get(m) for m in months_axis]}
+                    for yr, pts in years_map.items()
+                ],
+            }
 
     return {
         "type": chart_type,
@@ -251,7 +329,7 @@ RULES:
 3. Out-of-scope / distractor questions: Explicitly state when requested data does not exist and clarify what the dataset actually tracks. Never fabricate numbers or substitute unrelated metrics.
 4. `table`: Use for rankings, comparisons, or more than 3 data points. Put column units in headers. Do NOT repeat table rows in `key_points`.
 5. `key_points`: Use for concise bulleted takeaways, exhaustive documented component lists, or document-backed facts.
-6. `chart`: Whenever the user asks for a graph/chart/plot/trend OR when DuckDB returns >= 3 plottable rows, populate `chart` using exact column names from the DuckDB data (`line` for time/month/day/slot series, `bar` for rankings/comparisons, `pie`/`doughnut` for shares, `scatter` for correlations).
+6. `chart`: Whenever the user asks for a graph/chart/plot/trend OR when DuckDB returns >= 3 plottable rows, populate `chart` using exact column names from the DuckDB data (`line` for time/month/day/slot series, `bar` for rankings/comparisons, `pie`/`doughnut` for shares, `scatter` for correlations). For overlapping multi-line comparisons (e.g. comparing years, tariffs, or ACORN groups over months/hours), set `series_key` to the grouping column (e.g. `year`, `tariff_type`, `stdorToU`) if rows are long-format, OR pass multiple numeric columns in `y_keys` if wide-format.
 7. `citations`: Include only document filenames (and page if shown) that actually support your answer. Ignore irrelevant excerpts.
 8. Grounding & brevity: Every number must come from the provided context. Keep text concise (under 200-250 words unless detailed breakdown is requested). If DATA STATUS is NO_DATA or ERROR, explain clearly without exposing stack traces.
 """

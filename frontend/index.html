@@ -1858,6 +1858,12 @@
     const labels = (rawLabels || []).map(l => String(l ?? ''));
     if (!labels.length) return labels;
 
+    // 0. Numeric month numbers (1..12 or 01..12) -> "Jan".."Dec"
+    const allMonthNums = labels.every(l => /^(0?[1-9]|1[0-2])(\.0)?$/.test(l));
+    if (allMonthNums && labels.length >= 2 && labels.length <= 12) {
+      return labels.map(l => SHORT_MONTHS[parseInt(l, 10) - 1] || l);
+    }
+
     // 1. All monthly ISO dates (YYYY-MM-01T00:00:00 or YYYY-MM) -> "Mar 2013"
     const allMonthlyIso = labels.every(l => /^\d{4}-\d{2}(-01)?(T00:00:00(\.0+)?Z?)?$/.test(l));
     if (allMonthlyIso) {
@@ -1897,7 +1903,10 @@
 
   function mountChart(container, chartData, overrideType = null) {
     if (!container || !chartData || typeof Chart === 'undefined') return;
-    const CHART_PALETTE = ['#1A4731', '#2D6A4F', '#40916C', '#52B788', '#74C69D', '#95D5B2', '#B7E4C7'];
+    const isMultiSeries = (chartData.datasets || []).length > 1;
+    const CHART_PALETTE = isMultiSeries
+      ? ['#1A4731', '#D97706', '#2563EB', '#DC2626', '#0D9488', '#7C3AED', '#64748B']
+      : ['#1A4731', '#2D6A4F', '#40916C', '#52B788', '#74C69D', '#95D5B2', '#B7E4C7'];
     const type = overrideType || chartData.type || 'bar';
     const labelCount = (chartData.labels || []).length;
     const switchTypes = type === 'scatter'
@@ -1921,6 +1930,7 @@
     });
 
     const isRadial = type === 'pie' || type === 'doughnut';
+    const isMultiLine = type === 'line' && (chartData.datasets || []).length > 1;
     const datasets = (chartData.datasets || []).map((ds, idx) => {
       const color = CHART_PALETTE[idx % CHART_PALETTE.length];
       return {
@@ -1929,11 +1939,12 @@
         borderColor: isRadial ? '#ffffff' : color,
         backgroundColor: isRadial
           ? (ds.data || []).map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length])
-          : (type === 'line' ? 'rgba(64,145,108,0.16)' : color),
+          : (type === 'line' ? (isMultiLine ? color : 'rgba(64,145,108,0.16)') : color),
         borderWidth: isRadial ? 2 : 2.5,
         borderRadius: type === 'bar' ? 6 : 0,
         tension: 0.3,
-        fill: type === 'line',
+        fill: type === 'line' && !isMultiLine,
+        spanGaps: true,
         pointRadius: type === 'line' ? 3.5 : 4,
         pointHoverRadius: 6,
       };
