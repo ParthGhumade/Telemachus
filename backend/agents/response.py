@@ -12,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 sys.path.append(str(Path(__file__).parent.parent.absolute()))
-from llm import get_llm, groq_chat
+from llm import get_llm, groq_chat, groq_chat_stream
 from config import RESPONSE_LLM_MODEL, FAST_LLM_MODEL, LLM_MODEL, RESPONSE_TIMEOUT_SECONDS
 from agents.context_format import format_data_for_llm, format_docs_for_llm
 from agents.utils import clean_json_response
@@ -335,6 +335,19 @@ RULES:
 """
 
 
+RESPONSE_AGENT_STREAM_PROMPT = """You are the Response Agent for the Telemachus Energy Intelligence system.
+
+Write a direct, grounded, concise Markdown answer using ONLY the provided DATA and DOCUMENT EVIDENCE.
+
+RULES:
+1. Start immediately with 1-2 decisive sentences answering the question with exact numbers and units. No filler.
+2. Address every sub-question and comparison clearly. If two sources/domains are independent, state that explicitly.
+3. For out-of-scope questions, state clearly that the requested data does not exist and explain what the dataset actually tracks.
+4. Keep prose concise (under 180 words). Do NOT draw a Markdown table or write an Assumptions line — the backend appends both deterministically.
+5. Cite relevant document filenames inline as `[filename]` when using doc evidence; ignore irrelevant excerpts.
+"""
+
+
 class ResponseAgent:
     def __init__(self, model: str = RESPONSE_LLM_MODEL):
         try:
@@ -460,3 +473,121 @@ Please produce the final grounded answer following the formatting guidelines."""
             return (msg, None) if return_chart else msg
         msg = "I could not find relevant documentation or dataset records answering your query."
         return (msg, None) if return_chart else msg
+
+    def synthesize_stream(
+        self,
+        original_query: str,
+        refined_query: str,
+        assumptions: List[str],
+        doc_evidence: Dict[str, Any],
+        data_results: Dict[str, Any],
+        limitations: List[str],
+    ):
+        """
+        Streams ResponseAgent prose tokens in real time from Groq while keeping
+        table, chart, and assumptions 100% deterministic.
+        Yields tuples: ("meta", {"chart": ...}), ("token", str), ("end", full_text).
+        """
+        t_agent = time.perf_counter()
+        t_fmt = time.perf_counter()
+        formatted_data = format_data_for_llm(data_results)
+        formatted_docs = format_docs_for_llm(doc_evidence)
+        record_step("response", "context_format", (time.perf_counter() - t_fmt) * 1000)
+
+        raw_rows = data_results.get("results", []) if data_results else []
+        chart_payload = build_chart_payload(None, raw_rows, original_query=original_query)
+        yield ("meta", {"chart": chart_payload})
+
+        assumptions_str = "; ".join(assumptions) if assumptions else "None"
+        limitations_str = "; ".join(limitations) if limitations else "None"
+        user_prompt = f"""USER QUERY: {original_query}
+REFINED INTERPRETATION: {refined_query}
+ASSUMPTIONS: {assumptions_str}
+LIMITATIONS / CAVEATS: {limitations_str}
+
+=== STRUCTURED DATA FROM DUCKDB ===
+{formatted_data}
+
+=== RETRIEVED DOCUMENT EVIDENCE ===
+{formatted_docs}
+
+Provide the concise grounded answer now."""
+
+        models_to_try = [self.model, "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
+        seen = set()
+        unique_models = [m for m in models_to_try if not (m in seen or seen.add(m))]
+
+        prose_parts: List[str] = []
+        used_model = "fallback"
+
+        if self.client:
+            for m in unique_models:
+                t_call = time.perf_counter()
+                emitted_any = False
+                try:
+                    usage = {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "total_tokens": 0}
+                    for kind, payload in groq_chat_stream(
+                        self.client,
+                        model=m,
+                        system_prompt=RESPONSE_AGENT_STREAM_PROMPT,
+                        user_message=user_prompt,
+                        temperature=0.1,
+                        timeout=RESPONSE_TIMEOUT_SECONDS,
+                    ):
+                        if kind == "token":
+                            emitted_any = True
+                            prose_parts.append(payload)
+                            yield ("token", payload)
+                        elif kind == "done":
+                            usage = payload
+                    if emitted_any:
+                        api_ms = (time.perf_counter() - t_call) * 1000
+                        record_tokens("response", usage)
+                        record_step("response", f"llm_stream:{m}", api_ms, status="ok", model=m, tokens=usage, has_chart=bool(chart_payload))
+                        print(f"[ResponseAgent] stream tokens ({m}): in={usage['input_tokens']} out={usage['output_tokens']} think={usage['thinking_tokens']} total={usage['total_tokens']}")
+                        used_model = m
+                        break
+                except Exception as e:
+                    api_ms = (time.perf_counter() - t_call) * 1000
+                    record_step("response", f"llm_stream:{m}", api_ms, status="error", model=m, error=str(e)[:200])
+                    print(f"[ResponseAgent] Stream warning with {m}: {e}")
+                    if emitted_any:
+                        used_model = m
+                        break
+
+        if not prose_parts:
+            fallback_text, _ = self.synthesize(
+                original_query=original_query,
+                refined_query=refined_query,
+                assumptions=[],
+                doc_evidence=doc_evidence,
+                data_results=data_results,
+                limitations=limitations,
+                return_chart=True,
+            )
+            prose_parts.append(fallback_text)
+            yield ("token", fallback_text)
+
+        # Deterministic trailing Markdown table (>= 2 rows) + real Refiner assumptions
+        footer_parts: List[str] = []
+        if raw_rows and len(raw_rows) >= 2:
+            headers = [str(k) for k in raw_rows[0].keys()]
+            table_lines = [
+                "| " + " | ".join(headers) + " |",
+                "| " + " | ".join(["---"] * len(headers)) + " |",
+            ]
+            for r in raw_rows[:25]:
+                table_lines.append("| " + " | ".join(str(r.get(k, "")) for k in headers) + " |")
+            footer_parts.append("\n".join(table_lines))
+
+        clean_assumptions = [a.strip() for a in (assumptions or []) if a and a.strip()]
+        if clean_assumptions:
+            footer_parts.append(f"*Assumptions: {'; '.join(clean_assumptions)}*")
+
+        footer = ("\n\n" + "\n\n".join(footer_parts)) if footer_parts else ""
+        if footer:
+            yield ("token", footer)
+
+        full_text = ("".join(prose_parts).strip() + footer).strip()
+        set_agent_total("response", (time.perf_counter() - t_agent) * 1000, model_used=used_model)
+        yield ("end", full_text)

@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -140,6 +140,31 @@ def query_energy_intelligence(request: QueryRequest):
             response=f"An error occurred while analyzing your query: {str(e)}",
             status="error"
         )
+
+
+@app.post("/api/query/stream")
+def query_energy_intelligence_stream(request: QueryRequest):
+    if not request.query or not request.query.strip():
+        raise HTTPException(status_code=400, detail="Query string cannot be empty.")
+
+    def event_generator():
+        try:
+            orc = get_orchestrator()
+            for event in orc.stream_query(request.query, history=request.history):
+                yield f"data: {json.dumps(event)}\n\n"
+        except Exception as e:
+            print(f"[STREAM API ERROR] {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # Mount frontend static files if available

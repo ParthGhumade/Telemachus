@@ -95,7 +95,15 @@ def start_timing(query: str = "") -> tuple[TimingRecorder, Any]:
 
 
 def end_timing(token: Any) -> None:
-    _current_recorder.reset(token)
+    try:
+        _current_recorder.reset(token)
+    except ValueError:
+        _current_recorder.set(None)
+
+
+def bind_recorder(recorder: TimingRecorder) -> None:
+    """Re-binds an existing TimingRecorder into the current thread/context (safe across SSE generator yields)."""
+    _current_recorder.set(recorder)
 
 
 def get_recorder() -> Optional[TimingRecorder]:

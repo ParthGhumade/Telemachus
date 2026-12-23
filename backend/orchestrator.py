@@ -10,7 +10,7 @@ sys.path.append(str(Path(__file__).parent.absolute()))
 from agents.refiner import RefinerAgent
 from agents.data_agent import DataAgent
 from agents.response import ResponseAgent
-from agents.timing import start_timing, end_timing, record_step, set_agent_total
+from agents.timing import start_timing, end_timing, bind_recorder, record_step, set_agent_total
 from inputpdf import DocsAgent
 
 timing_logger = logging.getLogger("telemachus.timing")
@@ -202,6 +202,148 @@ class Orchestrator:
                 }
                 
             return final_answer
+        finally:
+            end_timing(timing_token)
+
+    def stream_query(self, query: str, history: list = None):
+        """
+        Generator yielding structured SSE event dicts as each agent completes,
+        and streaming real ResponseAgent tokens from Groq in real time.
+        """
+        print(f"\n--- Streaming Query: '{query}' ---")
+        recorder, timing_token = start_timing(query=query)
+        try:
+            # 1. Refiner Agent
+            yield {"type": "stage", "stage": "refining", "label": "Refining query…"}
+            bind_recorder(recorder)
+            refiner_output = self.refiner.refine(query, history=history)
+
+            # 2a. Docs Agent
+            doc_evidence = {}
+            formatted_sources = []
+            if refiner_output.requires_docs and self.docs_agent:
+                yield {"type": "stage", "stage": "docs", "label": "Searching documents…"}
+                bind_recorder(recorder)
+                t_docs = time.perf_counter()
+                search_queries = [query]
+                if refiner_output.doc_plan and refiner_output.doc_plan.search_queries:
+                    search_queries = refiner_output.doc_plan.search_queries[:4]
+                per_query_top = 3 if len(search_queries) > 1 else 6
+                query_buckets = [self.docs_agent.retrieve(sq, k=per_query_top).get("sources", []) for sq in search_queries]
+
+                t_merge = time.perf_counter()
+                combined_sources = []
+                seen_texts = set()
+                max_len = max((len(b) for b in query_buckets), default=0)
+                for idx in range(max_len):
+                    for bucket in query_buckets:
+                        if idx < len(bucket):
+                            src = bucket[idx]
+                            key = src.get("text", "")[:120]
+                            if key not in seen_texts:
+                                seen_texts.add(key)
+                                combined_sources.append(src)
+                doc_evidence = {"sources": combined_sources[:8]}
+                record_step("docs", "dedupe_merge", (time.perf_counter() - t_merge) * 1000, unique_chunks=len(doc_evidence["sources"]))
+                set_agent_total(
+                    "docs",
+                    (time.perf_counter() - t_docs) * 1000,
+                    search_queries=len(search_queries),
+                    sources_count=len(doc_evidence["sources"]),
+                )
+                for s in doc_evidence.get("sources", []):
+                    if s.get("low_relevance"):
+                        continue
+                    src_name = Path(s.get("source", "Document")).name
+                    page_info = f" (Page {s['page']})" if s.get("page") else ""
+                    formatted_sources.append({
+                        "title": f"{src_name}{page_info}",
+                        "text": s.get("text", "").strip(),
+                        "relevance": round(float(s.get("relevance", 0)), 2),
+                    })
+                if formatted_sources:
+                    yield {"type": "sources", "sources": formatted_sources}
+
+            # 2b. Data Agent
+            data_results = {}
+            limitations = []
+            data_models_used = []
+            if refiner_output.requires_data:
+                yield {"type": "stage", "stage": "data", "label": "Running DuckDB SQL…"}
+                bind_recorder(recorder)
+                data_output = self.data_agent.analyze(
+                    refined_query=refiner_output.refined_query or query,
+                    data_plan=refiner_output.data_plan.dict() if refiner_output.data_plan else {},
+                )
+                data_results = {
+                    "status": data_output.status,
+                    "queries": [q.dict() for q in data_output.queries],
+                    "results": data_output.results,
+                    "summary": data_output.summary,
+                }
+                limitations = data_output.limitations
+                data_models_used = data_output.models_used
+
+            # 3. Response Agent (real token streaming from Groq)
+            yield {"type": "stage", "stage": "responding", "label": "Writing answer…"}
+            bind_recorder(recorder)
+            final_answer = ""
+            chart_payload = None
+            for kind, payload in self.response_agent.synthesize_stream(
+                original_query=query,
+                refined_query=refiner_output.refined_query or "",
+                assumptions=refiner_output.assumptions,
+                doc_evidence=doc_evidence,
+                data_results=data_results,
+                limitations=limitations,
+            ):
+                if kind == "meta":
+                    chart_payload = payload.get("chart")
+                    if chart_payload:
+                        yield {"type": "chart", "chart": chart_payload}
+                        bind_recorder(recorder)
+                elif kind == "token":
+                    yield {"type": "token", "text": payload}
+                    bind_recorder(recorder)
+                elif kind == "end":
+                    final_answer = payload
+
+            models_used = {
+                "refiner": self.refiner.model,
+                "data": data_models_used if refiner_output.requires_data else ["not_invoked"],
+                "response": self.response_agent.model,
+            }
+            timings = recorder.finalize()
+            timings["models_used"] = models_used
+            timings["requires_docs"] = bool(refiner_output.requires_docs)
+            timings["requires_data"] = bool(refiner_output.requires_data)
+            tot_tok = timings["tokens"]
+            print(
+                f"[tokens_used] input={tot_tok['input_tokens']} | "
+                f"output={tot_tok['output_tokens']} | "
+                f"thinking={tot_tok['thinking_tokens']} | "
+                f"total={tot_tok['total_tokens']}"
+            )
+            timing_logger.info(json.dumps({"event": "query_timing", "query": query[:120], **timings}))
+
+            sql_list = [q.get("sql", "") for q in data_results.get("queries", [])] if data_results else []
+            followups = self._generate_followups(query, refiner_output, data_results)
+            yield {
+                "type": "done",
+                "response": final_answer,
+                "sources": formatted_sources,
+                "followups": followups,
+                "intent": refiner_output.intent,
+                "sql_queries": sql_list,
+                "data_rows": len(data_results.get("results", [])) if data_results else 0,
+                "chart": chart_payload,
+                "models_used": models_used,
+                "timings": timings,
+                "status": "success",
+            }
+        except Exception as e:
+            print(f"[STREAM ERROR] {e}")
+            yield {"type": "error", "message": str(e)}
         finally:
             end_timing(timing_token)
 

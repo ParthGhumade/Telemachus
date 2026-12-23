@@ -1520,33 +1520,182 @@
     const tStart = performance.now();
     showThinking(tid);
 
-    let data = null, errMsg = null;
+    // Build prior conversation history (excluding current user message)
+    let historyPayload = [];
     try {
-      data = await AgentAPI.query(msg);
-    } catch(e) {
-      errMsg = e.message || 'Failed to connect to agent service.';
-      console.error('Agent query error:', e);
+      const c = getActiveConvo();
+      if (c && c.messages && c.messages.length > 1) {
+        historyPayload = c.messages.slice(0, -1).slice(-8).map(m => ({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: (m.text || '').slice(0, 500)
+        }));
+      }
+    } catch (_) {}
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 120000);
+
+    let msgEl = null;
+    let bub = null;
+    let chartEl = null;
+    let sourcesEl = null;
+    let chipsEl = null;
+    let noteEl = null;
+    const msgId = 'msg-' + Date.now();
+    let fullText = '';
+    let streamedChart = null;
+    let streamedSources = [];
+    let finalFollowups = [];
+    let finalTimings = null;
+    let errMsg = null;
+
+    function ensureMsgBubble() {
+      if (msgEl) return;
+      removeThinking(tid);
+      msgEl = document.createElement('div');
+      msgEl.className = 'msg ai';
+      msgEl.id = msgId;
+      msgEl.setAttribute('aria-label', 'Lumen response');
+      msgEl.innerHTML = `
+        <div class="msg-av" aria-hidden="true">${aiAv()}</div>
+        <div class="msg-body">
+          <div id="${msgId}-note"></div>
+          <div class="msg-bubble" id="${msgId}-bub"></div>
+          <div id="${msgId}-chart"></div>
+          <div class="msg-ts">${now()}</div>
+          <div class="msg-acts" role="group" aria-label="Message actions">
+            <button class="act-btn" onclick="copyMsg('${msgId}')" aria-label="Copy response" data-tip="Copy response">
+              ${icoSVG('copy')} Copy
+            </button>
+            <button class="act-btn" onclick="regenMsg('${msgId}')" aria-label="Regenerate" data-tip="Regenerate response">
+              ${icoSVG('regen')} Regenerate
+            </button>
+            <button class="act-btn" id="${msgId}-up" onclick="feedback(this,'up','${msgId}')" aria-label="Helpful" data-tip="Helpful">
+              ${icoSVG('up')}
+            </button>
+            <button class="act-btn" id="${msgId}-dn" onclick="feedback(this,'dn','${msgId}')" aria-label="Not helpful" data-tip="Not helpful">
+              ${icoSVG('dn')}
+            </button>
+          </div>
+          <div id="${msgId}-sources"></div>
+          <div class="chip-row" id="${msgId}-chips"></div>
+        </div>`;
+      msgs().appendChild(msgEl);
+      bub = document.getElementById(msgId + '-bub');
+      chartEl = document.getElementById(msgId + '-chart');
+      sourcesEl = document.getElementById(msgId + '-sources');
+      chipsEl = document.getElementById(msgId + '-chips');
+      noteEl = document.getElementById(msgId + '-note');
     }
 
-    const clientSec = (performance.now() - tStart) / 1000;
+    function updateThinkingLabel(label) {
+      const lbl = document.getElementById(tid + '-lbl');
+      if (lbl && label) lbl.textContent = label + ' ';
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/query/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: msg, history: historyPayload }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`Server responded with HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+
+      while (generating) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const events = buf.split('\n\n');
+        buf = events.pop() || '';
+
+        for (const rawEv of events) {
+          const line = rawEv.split('\n').find(l => l.startsWith('data: '));
+          if (!line) continue;
+          let ev;
+          try { ev = JSON.parse(line.slice(6)); } catch (_) { continue; }
+
+          if (ev.type === 'stage') {
+            if (!msgEl) updateThinkingLabel(ev.label);
+          } else if (ev.type === 'sources' && Array.isArray(ev.sources) && ev.sources.length) {
+            streamedSources = ev.sources;
+            if (msgEl && sourcesEl) sourcesEl.innerHTML = renderSources(streamedSources);
+          } else if (ev.type === 'chart' && ev.chart) {
+            streamedChart = ev.chart;
+            ensureMsgBubble();
+            mountChart(chartEl, streamedChart);
+            scrollBot();
+          } else if (ev.type === 'token' && typeof ev.text === 'string') {
+            ensureMsgBubble();
+            fullText += ev.text;
+            bub.innerHTML = md(fullText) + ' <span class="cur">▋</span>';
+            scrollBot();
+          } else if (ev.type === 'error') {
+            errMsg = ev.message || 'Streaming error from agent.';
+          } else if (ev.type === 'done') {
+            fullText = ev.response || fullText;
+            streamedSources = Array.isArray(ev.sources) ? ev.sources : streamedSources;
+            finalFollowups = Array.isArray(ev.followups) ? ev.followups : [];
+            streamedChart = ev.chart || streamedChart;
+            finalTimings = ev.timings || null;
+          }
+        }
+      }
+      clearTimeout(timeoutId);
+      checkBackendHealth();
+    } catch (e) {
+      clearTimeout(timeoutId);
+      checkBackendHealth();
+      errMsg = e.name === 'AbortError'
+        ? 'Agent query timed out after 120 seconds. Please try again.'
+        : (e.message || 'Failed to connect to agent service.');
+      console.error('Agent stream error:', e);
+    }
+
     removeThinking(tid);
     if (!generating) return;
 
-    if (errMsg || !data) {
+    if (errMsg && !fullText) {
       showErr(msg, errMsg);
       generating = false;
       setGenUI(false);
       return;
     }
 
-    const serverMs = data.timings && typeof data.timings.overall_ms === 'number' ? data.timings.overall_ms : null;
-    data.thoughtSec = serverMs !== null ? (serverMs / 1000) : clientSec;
-    await streamReply(data);
+    const clientSec = (performance.now() - tStart) / 1000;
+    const serverMs = finalTimings && typeof finalTimings.overall_ms === 'number' ? finalTimings.overall_ms : null;
+    const thoughtSec = serverMs !== null ? (serverMs / 1000) : clientSec;
 
-    if (generating) {
-      generating = false;
-      setGenUI(false);
+    ensureMsgBubble();
+    if (noteEl) noteEl.innerHTML = formatThoughtNote(thoughtSec);
+    if (bub) bub.innerHTML = md(fullText);
+    if (sourcesEl && streamedSources.length) sourcesEl.innerHTML = renderSources(streamedSources);
+    if (chartEl && streamedChart && !chartEl.innerHTML.trim()) mountChart(chartEl, streamedChart);
+    if (chipsEl && finalFollowups.length) {
+      chipsEl.innerHTML = finalFollowups.map(f =>
+        `<button class="chip" onclick="useSug('${esc(f)}')">${f}</button>`
+      ).join('');
     }
+
+    addMessageToActive({
+      id: msgId,
+      role: 'ai',
+      text: fullText,
+      sources: streamedSources,
+      followups: finalFollowups,
+      chart: streamedChart,
+      thoughtSec,
+      ts: now(),
+    });
+    scrollBot();
+    generating = false;
+    setGenUI(false);
   }
 
   function stopGen() {
@@ -1590,7 +1739,7 @@
         <div class="t-dots" aria-hidden="true">
           <div class="t-dot"></div><div class="t-dot"></div><div class="t-dot"></div>
         </div>
-        <span class="t-label">Thinking… <span class="t-timer" id="${id}-sec">(0s)</span></span>
+        <span class="t-label"><span id="${id}-lbl">Thinking… </span><span class="t-timer" id="${id}-sec">(0s)</span></span>
       </div>`;
     msgs().appendChild(el);
     scrollBot();

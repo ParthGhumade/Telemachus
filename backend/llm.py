@@ -82,6 +82,46 @@ def groq_chat(
     return text, usage
 
 
+def groq_chat_stream(
+    client: OpenAI,
+    model: str,
+    system_prompt: str,
+    user_message: str,
+    temperature: float = 0.1,
+    max_tokens: int = 1024,
+    timeout: float = None,
+):
+    """
+    Streams Groq Chat Completions tokens in real time.
+    Yields ("token", str) chunks followed by ("done", usage_dict).
+    """
+    kwargs = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    stream = client.chat.completions.create(**kwargs)
+    usage = {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "total_tokens": 0}
+    for chunk in stream:
+        if getattr(chunk, "usage", None) is not None:
+            usage = extract_openai_usage(chunk)
+        choices = getattr(chunk, "choices", None) or []
+        if choices:
+            delta = getattr(choices[0], "delta", None)
+            content = getattr(delta, "content", None) if delta else None
+            if content:
+                yield ("token", content)
+    yield ("done", usage)
+
+
 if __name__ == "__main__":
     try:
         client = get_llm()
