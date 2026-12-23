@@ -1,259 +1,217 @@
-# Telemachus: Energy Intelligence RAG & Analytics Multi-Agent System
+<p align="center">
+  <img src="assets/telemachus-banner.jpg" alt="Telemachus — Energy Data & Document Q&A" width="100%" />
+</p>
 
 <p align="center">
-  <strong>Deterministic energy time-series analytics meets semantic document retrieval.</strong>
+  <strong>Ask plain-English questions about smart meter energy data and energy documents.</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11+-blue.svg" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/FastAPI-0.141.1-009688.svg" alt="FastAPI">
-  <img src="https://img.shields.io/badge/DuckDB-1.5.5-FFF000.svg?colorA=black" alt="DuckDB">
-  <img src="https://img.shields.io/badge/ChromaDB-Vector_Store-orange.svg" alt="ChromaDB">
-  <img src="https://img.shields.io/badge/Google_GenAI-Gemini_%2F_Gemma-4285F4.svg" alt="Google GenAI">
-  <img src="https://img.shields.io/badge/LangChain-Integration-brightgreen.svg" alt="LangChain">
+  <img src="https://img.shields.io/badge/FastAPI-Backend-009688.svg" alt="FastAPI">
+  <img src="https://img.shields.io/badge/DuckDB-SQL_Analytics-FFF000.svg?colorA=black" alt="DuckDB">
+  <img src="https://img.shields.io/badge/ChromaDB-Document_Search-orange.svg" alt="ChromaDB">
+  <img src="https://img.shields.io/badge/Groq-LLM_Inference-F55036.svg" alt="Groq">
+  <img src="https://img.shields.io/badge/FastEmbed-Local_Embeddings-2D6A4F.svg" alt="FastEmbed">
 </p>
 
 ---
 
-## 📖 Overview
+## Overview
 
-**Telemachus** is a specialized multi-agent AI system designed to answer complex natural-language queries over **smart meter energy-consumption datasets** (millions of rows of structured time-series data) and **unstructured energy policy/technical documents** (PDFs, reports, and whitepapers).
+**Telemachus** is a question-answering app built for smart meter energy data (2011–2014) and energy reference documents.
 
-Unlike standard RAG pipelines that struggle with large-scale tabular calculations, Telemachus strictly adheres to the core architectural tenet: **"The LLM interprets; DuckDB calculates."** Numerical calculations are never delegated to LLM hallucination—they are translated into analytical SQL executed deterministically over Parquet files with DuckDB, while unstructured contextual evidence is fetched via vector similarity search using ChromaDB.
+Instead of asking a language model to guess numbers, Telemachus splits the work:
+- **DuckDB** runs exact SQL queries directly on Parquet files to calculate totals, averages, and trends.
+- **ChromaDB** searches local `.txt`, `.md`, and `.pdf` documents using offline embeddings (`BAAI/bge-small-en-v1.5`).
+- **Groq** handles language understanding, SQL generation, and writing the final answer.
 
-The system includes a dedicated chat interface called **Lumen**, providing users with an intuitive, interactive assistant for clean energy, household consumption analysis, and sustainability insights.
-
----
-
-## 🌟 Key Features
-
-- **Multi-Agent Orchestration**: Modular agent pipeline separating query understanding, document retrieval, deterministic SQL analytics, and response synthesis.
-- **Ambiguity Detection & Resolution**: Clarifies vague terms (e.g., *"unusually high consumption"*) by translating them into measurable statistical criteria (e.g., $\mu + 2\sigma$) or actively prompting the user for clarification.
-- **Deterministic SQL Analytics with DuckDB**: Queries multi-gigabyte Parquet datasets directly without costly data loading, computing exact aggregations, baselines, and distributions.
-- **Semantic Document RAG**: Document parsing, chunking, and cosine-similarity retrieval over energy whitepapers and reports using Google Generative AI Embeddings (`models/embedding-004`) and ChromaDB.
-- **Strict Grounding & Citation**: Eliminates hallucinations by forcing the synthesis engine to cite verified database outputs and document source excerpts with page numbers.
-- **Dynamic Query Routing**: Automatically detects whether a question requires structured data analytics, document retrieval, or a hybrid of both.
-- **Lumen Interactive UI**: Modern, accessible frontend interface with conversational history, suggested prompt chips, source inspector drawers, and responsive design.
+It ships with **Lumen**, a lightweight web chat interface with live streaming responses, charts, source links, and timing details.
 
 ---
 
-## 🏗️ Architecture & Workflow
+## Features
 
-### Multi-Agent Pipeline
+- **Exact Numbers from Real Data** — Questions about consumption, tariffs, households, or weather are answered with SQL executed in DuckDB, not estimates.
+- **Document Search (Local & Offline)** — Documents are indexed locally with FastEmbed (`BAAI/bge-small-en-v1.5`) into ChromaDB—no extra embedding API key required.
+- **Smart Question Routing** — Automatically decides whether a question needs data queries, document search, or both.
+- **Live Streaming & Charts** — Streams answers token-by-token (`POST /api/query/stream`) and renders Chart.js graphs directly in the Lumen UI.
+- **Sources & Step Timings** — Shows which SQL queries and document excerpts were used, along with how long each step took.
+- **Resilient API Calls** — Uses per-step timeouts and fallbacks (including automatic SQL repair if a query fails).
+- **One-Command Docker Setup** — Downloads and extracts the dataset, builds DuckDB views, indexes documents, starts the app, and opens a Cloudflare Tunnel for sharing.
+
+---
+
+## How It Works
 
 ```mermaid
 flowchart TD
-    UserQuery([User Natural-Language Query]) --> Refiner[Refiner Agent]
-    
-    Refiner -- "Detects Ambiguity" --> NeedsClarification{Needs Clarification?}
-    NeedsClarification -- "Yes" --> ClarifyPrompt([Prompt User with Options])
-    NeedsClarification -- "No" --> Route[Dynamic Routing Engine]
-    
-    Route -- "Structured Data Required" --> DataAgent[Data Agent]
-    Route -- "Unstructured Evidence Required" --> DocsAgent[Docs Agent]
-    
-    DataAgent --> DuckDB[(DuckDB SQL Engine \nParquet Data Views)]
-    DocsAgent --> ChromaDB[(ChromaDB Vector Store \nPDF Chunks & Embeddings)]
-    
-    DuckDB -- "Exact Numerical Records" --> ResponseAgent[Response Agent]
-    ChromaDB -- "Grounded Document Chunks" --> ResponseAgent
-    
-    ResponseAgent --> FinalAnswer([Synthesized Final Answer & Citations])
+    Q([Your Question]) --> Refiner[Refiner Agent\nUnderstands intent & picks sources]
+    Refiner -->|Needs data| DataAgent[Data Agent\nWrites & runs SQL]
+    Refiner -->|Needs docs| DocsAgent[Docs Agent\nSearches documents]
+    DataAgent --> DuckDB[(DuckDB\nParquet Files)]
+    DocsAgent --> ChromaDB[(ChromaDB\nLocal Vectors)]
+    DuckDB --> Response[Response Agent\nWrites answer, chart & sources]
+    ChromaDB --> Response
+    Response --> UI([Streamed Answer in Lumen UI])
 ```
 
-### Agent Responsibilities
-
-| Agent | Responsibility | Core Technology |
+| Component | What It Does | Default Model / Tool |
 |---|---|---|
-| **Refiner Agent** | Parses user intent, detects ambiguous parameters, defines technical metrics, and generates execution plans for downstream agents. | `google-genai` (Gemma / Gemini), Pydantic v2 |
-| **Docs Agent** | Indexes and retrieves semantic chunks from PDF documents; returns grounded sources with page numbers and relevance scores. | LangChain, Google Embeddings, ChromaDB |
-| **Data Agent** | Translates structured query plans into DuckDB SQL; queries Parquet files directly; enforces dataset constraints (e.g. 2011–2014 timeframe). | DuckDB, Pandas, Google GenAI |
-| **Response Agent** | Synthesizes verified data results and retrieved document excerpts into a clear, cited natural-language response. | Google GenAI |
-| **Orchestrator** | Coordinates agent lifecycle, manages dependency injection, and serves the REST API. | FastAPI, Uvicorn |
+| **Refiner Agent** | Interprets your question (and chat history) and plans what data or documents to fetch. | `qwen/qwen3.8-27b` (Groq) |
+| **Data Agent** | Writes DuckDB SQL, runs it over Parquet files, and repairs queries if they error. | `openai/gpt-oss-120b` (Groq), DuckDB |
+| **Docs Agent** | Searches indexed documents and returns the closest matching passages with page numbers. | `BAAI/bge-small-en-v1.5` (local), ChromaDB |
+| **Response Agent** | Combines SQL results and document excerpts into a streamed answer with citations and chart data. | `openai/gpt-oss-20b` (Groq) |
+| **Orchestrator & API** | Connects the agents, tracks timings, and serves the REST + SSE API and Lumen frontend. | FastAPI, Uvicorn |
 
 ---
 
-## 📊 Dataset & Schema
+## Dataset Overview
 
-The structured dataset represents smart meter readings alongside weather and household demographic classifications:
+The included smart meter dataset covers **November 23, 2011 – February 28, 2014** and is registered as 7 DuckDB views:
 
-- **Key Granularities**:
-  - `DAILY`: Aggregated daily consumption summaries per household (`energy_mean`, `energy_median`, `energy_max`, `energy_min`, `energy_std`, `energy_sum`, `energy_count`).
-  - `HHBLOCK`: Half-hourly block readings (`hh_0` through `hh_47`) for each day.
-  - `HALFHOURLY`: Raw timestamped half-hourly consumption readings (`energy_kwh_hh`).
-- **Demographics & Metadata**:
-  - `LCLid`: Unique household identifier.
-  - `stdorToU`: Tariff type (Standard or Time of Use).
-  - `Acorn` / `Acorn_grouped`: ACORN socio-economic classification.
-- **Weather Metrics**:
-  - Daily temperatures (`temperatureMax`, `temperatureMin`), humidity, cloud cover, wind speed, UV index, and weather summaries.
+- `energy_data` — Daily per-household summaries (`energy_mean`, `energy_median`, `energy_max`, `energy_min`, `energy_std`, `energy_sum`, `energy_count`).
+- `hhblock_energy` — Half-hourly block readings (`hh_0` through `hh_47`).
+- `households` — Household IDs (`LCLid`), tariff type (`stdorToU`), and ACORN group.
+- `weather_daily` / `weather_hourly` — Temperature, humidity, wind, cloud cover, and weather summaries.
+- `acorn_details` — Demographic classification details.
+- `uk_bank_holidays` — Holiday dates for calendar comparisons.
 
 ---
 
-## 📁 Repository Structure
+## Project Structure
 
 ```text
 Telemachus/
+├── assets/
+│   └── telemachus-banner.jpg  # README banner image
 ├── backend/
 │   ├── agents/
-│   │   ├── __init__.py
-│   │   ├── data_agent.py      # Translates plans into DuckDB SQL & executes queries
-│   │   ├── refiner.py         # Intent refinement, ambiguity detection & routing
-│   │   ├── response.py        # Final synthesis with citations and limitations
-│   │   └── utils.py           # JSON cleanup and response sanitization utilities
-│   ├── dataset/
-│   │   ├── docs/              # Target folder for PDF documents and whitepapers
-│   │   └── parquet/           # Target folder for structured energy Parquet files
-│   ├── config.py              # Configuration loader, paths, and environment settings
-│   ├── database.py            # DuckDB connection manager & view initializer
-│   ├── inputpdf.py            # PDF ingestion, chunking, embedding, and Docs Agent
-│   ├── llm.py                 # Google GenAI client initialization
-│   ├── orchestrator.py        # Orchestration pipeline and FastAPI REST API
+│   │   ├── refiner.py         # Question parsing & routing
+│   │   ├── data_agent.py      # SQL generation, repair & execution
+│   │   ├── response.py        # Answer synthesis & streaming
+│   │   ├── context_format.py  # Formats data/doc context for prompts
+│   │   ├── schema_context.py  # DuckDB schema descriptions
+│   │   ├── timing.py          # Per-step timing tracker
+│   │   └── utils.py           # JSON and text helpers
+│   ├── eval/                  # Evaluation scripts and question sets
+│   ├── config.py              # Settings, model defaults & paths
+│   ├── database.py            # DuckDB setup & view registration
+│   ├── inputpdf.py            # Document loading, chunking & ChromaDB search
+│   ├── llm.py                 # Groq OpenAI-compatible client & streaming
+│   ├── orchestrator.py        # Runs the agent pipeline
+│   ├── setup_dataset.py       # Auto-downloads/extracts dataset & initializes DBs
+│   ├── main.py                # FastAPI server & static frontend mount
 │   └── requirements.txt       # Python dependencies
-├── db/
-│   └── chroma_db_gemini/      # Persisted ChromaDB vector embeddings
-├── documentation/
-│   ├── architechture.md       # Architectural specification and design rationale
-│   ├── prd.md                 # Product requirements document
-│   └── prompts.md             # Complete system prompt definitions for agents
+├── documentation/             # Architecture notes, PRD, prompts & failure analysis
 ├── frontend/
-│   └── index.html             # Lumen UI: modern interactive energy AI assistant
-├── .env.example               # Example environment variable template
-├── .gitignore                 # Git ignore rules for datasets, databases, and venv
-└── README.MD                  # Project documentation
+│   └── index.html             # Lumen chat interface
+├── tests/                     # Pipeline tests
+├── Dockerfile
+├── docker-compose.yml
+├── docker-entrypoint.sh
+├── .env.example
+└── README.MD
 ```
 
 ---
 
-## 🚀 Getting Started
+## Quick Start with Docker (Recommended)
 
-### 1. Prerequisites
+You only need a **Groq API key**. Embeddings run locally, so no Gemini key is required.
 
-- **Python 3.10+** installed
-- **Google AI Studio API Key** (for Gemini / Gemma LLMs and Embedding models)
+```bash
+# 1. Create your .env file and set GROQ_API_KEY
+cp .env.example .env
 
-### 2. Clone the Repository
+# 2. Build and start the container
+docker compose up -d
+
+# 3. View logs to get the public Cloudflare Tunnel URL
+docker compose logs -f
+```
+
+On first start, the container automatically:
+1. Uses your local `dataset.zip` (or downloads it from the GitHub Release).
+2. Extracts Parquet files and documents.
+3. Creates DuckDB views and indexes documents into ChromaDB.
+4. Starts the server at `http://localhost:8000` (API docs at `http://localhost:8000/docs`).
+5. Opens a temporary `trycloudflare.com` URL (or uses your custom domain if `CLOUDFLARE_TUNNEL_TOKEN` is set).
+
+---
+
+## Running Locally (Without Docker)
+
+### Prerequisites
+
+- **Python 3.11+**
+- **Groq API key** from [console.groq.com](https://console.groq.com/)
+
+### Setup
 
 ```bash
 git clone https://github.com/ParthGhumade/Telemachus.git
 cd Telemachus
-```
 
-### 3. Set Up Virtual Environment
-
-```bash
 python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-```
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 
-### 4. Install Dependencies
-
-```bash
 pip install -r backend/requirements.txt
-```
-
-### 5. Configure Environment Variables
-
-Copy `.env.example` to create your `.env` file:
-
-```bash
 cp .env.example .env
+# Edit .env and add your GROQ_API_KEY
 ```
 
-Edit `.env` and provide your Google API key:
+### Prepare Data & Index Documents
 
-```ini
-# Google Gemini / GenAI API Key (Required)
-gemini_api_key=your_google_api_key_here
-
-# LLM & Embedding Model Settings
-LLM_MODEL=gemini-3.5-flash
-EMBEDDING_MODEL=models/gemini-embedding-001
-
-# Google Drive Dataset Auto-Download (used in Docker Compose)
-# DATASET_DRIVE_URL=https://drive.google.com/file/d/YOUR_FILE_ID/view?usp=sharing
-# DATASET_DRIVE_ID=YOUR_FILE_ID
-```
-
----
-
-## 🐳 Docker Compose Quickstart (Recommended)
-
-The entire Telemachus system is fully containerized. Running Docker Compose automatically downloads/unzips the dataset archive (`dataset.zip`), sets up DuckDB, indexes the text documents into ChromaDB, launches the web application, and **automatically spins up a Cloudflare Tunnel for public access**:
+If you have `dataset.zip` in the project root (or want it downloaded automatically):
 
 ```bash
-# 1. Provide your Gemini API key in .env
-cp .env.example .env
-# Edit .env with your gemini_api_key
-
-# 2. Build and launch the container
-docker compose up -d
-
-# 3. View the live public Cloudflare Tunnel URL
-docker compose logs -f
+python backend/setup_dataset.py
 ```
 
-Every time the container starts, it outputs a banner with your temporary public URL:
-```text
-==================================================================
- 🚀 TELEMACHUS PUBLIC CLOUDFLARE TUNNEL URL:
-    https://<random-id>.trycloudflare.com
-
- 📱 Open the URL above in your browser to access the live app!
- 🏠 Local URL:     http://localhost:8000
- 📚 API Docs:      http://localhost:8000/docs
-==================================================================
-```
-
----
-
-## 🛠️ Data Ingestion & Local Setup
-
-### Ingesting Unstructured Text Documents (RAG)
-
-Place your energy whitepapers or reference documents as `.txt` files into `backend/dataset/docs/`, then run:
-
-```bash
-python backend/inputpdf.py --ingest
-```
-
-This will:
-1. Load all `.txt` documents from the target directory.
-2. Split documents into character chunks with overlap.
-3. Generate 3072-dimensional vector embeddings using `models/gemini-embedding-001`.
-4. Save the vector index into ChromaDB at `db/chroma_db_gemini`.
-
-### Initializing the DuckDB Analytics Engine
-
-Place your energy data Parquet files into `backend/dataset/parquet/`, then run:
+Or run the two steps manually after placing files in `backend/dataset/parquet/` and `backend/dataset/docs/`:
 
 ```bash
 python backend/database.py
+python backend/inputpdf.py --ingest
 ```
 
-This registers 7 views in DuckDB (`energy_data`, `hhblock_energy`, `households`, `weather_daily`, `weather_hourly`, `acorn_details`, `uk_bank_holidays`) reading all Parquet files directly.
-
----
-
-## ⚡ Running Locally
-
-### Launch the Backend API & Web UI
-
-Start the FastAPI server via Uvicorn:
-
-```bash
-python backend/main.py
-```
+### Start the Server
 
 ```bash
 uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-The API will be available at `http://localhost:8000`, with interactive Swagger docs at `http://localhost:8000/docs`.
+Open **`http://localhost:8000`** for the Lumen chat UI, or **`http://localhost:8000/docs`** for the interactive API docs.
 
-### 2. Querying via API
+---
 
-Execute a POST request to `/api/query`:
+## Environment Variables
+
+Only **`GROQ_API_KEY`** is required. Everything else has working defaults in [backend/config.py](backend/config.py):
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `GROQ_API_KEY` | **Yes** | — | Groq API key for all LLM calls |
+| `GROQ_BASE_URL` | No | `https://api.groq.com/openai/v1` | OpenAI-compatible API endpoint |
+| `REFINER_LLM_MODEL` | No | `qwen/qwen3.8-27b` | Model used by the Refiner Agent |
+| `GROQ_DATA_MODEL` | No | `openai/gpt-oss-120b` | Model used to generate DuckDB SQL |
+| `RESPONSE_LLM_MODEL` | No | `openai/gpt-oss-20b` | Model used to write final answers |
+| `GROQ_FAST_MODEL` | No | `openai/gpt-oss-20b` | Model used for fast SQL repair |
+| `USE_LOCAL_EMBEDDINGS` | No | `true` | Use local offline embeddings (`false` requires Gemini key + `langchain-google-genai`) |
+| `EMBEDDING_MODEL` | No | `BAAI/bge-small-en-v1.5` | Local FastEmbed model name |
+| `GROQ_TIMEOUT_SECONDS` | No | `30` | Overall Groq client timeout |
+| `REFINER_TIMEOUT_SECONDS` | No | `8` | Timeout for the Refiner step |
+| `DATA_TIMEOUT_SECONDS` | No | `12` | Timeout for the SQL generation step |
+| `RESPONSE_TIMEOUT_SECONDS` | No | `8` | Timeout for the Response step |
+| `DATASET_URL` / `DATASET_DRIVE_URL` / `DATASET_DRIVE_ID` | No | GitHub Release URL | Override where `dataset.zip` is downloaded from |
+| `CLOUDFLARE_TUNNEL_TOKEN` | No | — | Use a persistent custom Cloudflare Tunnel in Docker |
+
+---
+
+## API Usage
+
+### Standard Request (`POST /api/query`)
 
 ```bash
 curl -X POST http://localhost:8000/api/query \
@@ -261,36 +219,16 @@ curl -X POST http://localhost:8000/api/query \
      -d '{"query": "Which household had the highest average daily consumption in January 2013?"}'
 ```
 
-**Example JSON Response:**
+### Streaming Request (`POST /api/query/stream`)
 
-```json
-{
-  "response": "Based on the smart meter records, household **MAC000128** recorded the highest average daily consumption in January 2013 at **34.28 kWh/day**.\n\n### Findings:\n- Household ID: `MAC000128`\n- Period: 2013-01-01 to 2013-01-31\n- Metric: Mean daily consumption\n\n*Source: DuckDB analytical query over `energy_data` view.*"
-}
-```
+Returns Server-Sent Events (SSE) with status updates, streamed answer tokens, chart data, sources, SQL queries, and step timings.
 
-### 3. Launching the Lumen Frontend
+### Health Check (`GET /api/health`)
 
-Open `frontend/index.html` directly in your browser, or serve it using any static file server:
-
-```bash
-cd frontend
-python3 -m http.server 3000
-```
-
-Visit `http://localhost:3000` to interact with Lumen.
+Returns service status JSON.
 
 ---
 
-## 🛡️ Design Principles & Guardrails
+## License
 
-1. **The LLM Interprets; DuckDB Calculates**: The language model generates the SQL query plan; DuckDB deterministically computes the metrics. The LLM never hallucinates aggregations or numbers.
-2. **Ambiguity Exposure**: When user requests rely on subjective criteria (*"unusual"*, *"efficient"*, *"high"*), the Refiner Agent explicitly marks assumptions or requests clarification before running expensive computations.
-3. **Timeline Awareness**: The smart meter dataset covers historical readings from 2011 to 2014. Queries requesting current or future periods receive explicit timeline acknowledgements.
-4. **Citation Integrity**: Citations and page references are provided only if delivered directly by the vector retrieval engine.
-
----
-
-## 📜 License
-
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+MIT License
